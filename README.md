@@ -1,6 +1,6 @@
 # Ferramenta de honeytokens
 
-Este repositório guarda o plano. A ferramenta ainda não foi implementada.
+O código cobre mapa, sugestão, validação e plantio. Agente, alarme e servidor de callback ainda não estão aqui.
 
 Produto novo, ao lado do [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp). Esse projeto não é alterado: ele só é chamado pela CLI (`index_repository`, `get_architecture`, `search_graph`, `search_code`, `trace_path`). Só entra sistema que o operador administra. O agente observa apenas os caminhos plantados, nunca o disco inteiro e nunca o conteúdo dos arquivos.
 
@@ -39,12 +39,9 @@ Não entra no prompt valor de segredo, `.env` real, nem trecho de código. Se o 
 
 ## Modelo
 
-Um único cliente: `POST {base}/chat/completions`. Configuração: `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY` opcional.
+Um único cliente: `POST {base}/chat/completions`. O endereço padrão é o modelo local em `http://127.0.0.1:11434/v1`. `MODEL_NAME` é o nome desse modelo. `MODEL_BASE_URL` só muda o endereço se ele estiver em outra porta.
 
-- Agora: API hospedada.
-- Depois: o mesmo cliente apontando para um servidor local compatível (Ollama em `http://127.0.0.1:11434/v1` ou equivalente). Não há segundo planejador.
-
-O modelo devolve JSON: caminho relativo novo, tipo (`env`, `config`, `doc`, `ci`, `k8s`, `home`), nome camuflado no estilo do repositório, e uma frase de porquê. O valor do token não vem do modelo. Sem API, um gerador por regra ainda propõe nomes genéricos (`.env.backup`, `config/payments.local.json`) para o mapa não ficar parado.
+O modelo devolve JSON: caminho relativo novo, tipo (`env`, `config`, `doc`, `ci`, `k8s`, `home`), nome camuflado no estilo do repositório, e uma frase de porquê. O valor do token não vem do modelo. Sem o modelo, um gerador por regra ainda propõe nomes genéricos (`.env.backup`, `config/payments.local.json`) para o mapa não ficar parado.
 
 Teto padrão: 15 iscas por repositório, no máximo 2 por diretório. Tudo é proposta até o operador aprovar no CLI ou na página local.
 
