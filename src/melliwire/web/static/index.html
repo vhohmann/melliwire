@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Melliwire Console</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <h1>Melliwire Console</h1>
+        <div style="display:flex; gap:12px; align-items:center;">
+            <a href="/api/v1/reports/html" style="background:var(--accent-blue); color:#1E1F1C; padding:6px 12px; border-radius:4px; text-decoration:none; font-weight:600; font-size:12px;">Exportar Dossiê HTML</a>
+            <div id="status-badge" class="status-online">Servidor: Online</div>
+        </div>
+    </header>
+    
+    <nav class="tabs">
+        <button data-tab="panorama" onclick="openTab('panorama')" class="tab-btn active">Visão Panorâmica</button>
+        <button data-tab="mapa" onclick="openTab('mapa')" class="tab-btn">Mapa de Áreas</button>
+        <button data-tab="iscas" onclick="openTab('iscas')" class="tab-btn">Monitor de Iscas</button>
+        <button data-tab="sessoes" onclick="openTab('sessoes')" class="tab-btn">Sessões de Engajamento</button>
+    </nav>
+
+    <main id="content-area">
+        <div class="card">Carregando telemetria do Melliwire...</div>
+    </main>
+
+    <script src="charts.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

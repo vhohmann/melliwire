@@ -1,0 +1,153 @@
+/* ==========================================================================
+   Variáveis Globais - Paleta Monokai (VS Code Clássico)
+   ========================================================================== */
+:root {
+    --bg-base: #272822;       /* Fundo principal (Grafite) */
+    --bg-panel: #1E1F1C;      /* Fundo de painéis e abas (Mais escuro) */
+    --bg-hover: #3E3D32;      /* Hover e seleções (Cinza quente) */
+    
+    --fg-main: #F8F8F2;       /* Texto primário (Off-white) */
+    --fg-muted: #8F908A;      /* Texto secundário (Cinza médio) */
+    
+    --accent-blue: #66D9EF;   /* Destaques, Links e Abas ativas */
+    --accent-green: #A6E22E;  /* Sucesso, Online, Iscas intactas */
+    --accent-pink: #F92672;   /* Alertas críticos, XSS bloqueado, Offline */
+    --accent-orange: #FD971F; /* Alertas médios, Avisos */
+    --accent-yellow: #E6DB74; /* Destaques de código, TTL curto */
+    --accent-purple: #AE81FF; /* Dados secundários ou métricas neutras */
+
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: Consolas, "Courier New", monospace;
+}
+
+/* ==========================================================================
+   Reset e Configurações Base
+   ========================================================================== */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: var(--font-ui);
+    background-color: var(--bg-base);
+    color: var(--fg-main);
+    line-height: 1.6;
+    font-size: 14px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+h1, h2, h3 {
+    font-weight: 500;
+    color: var(--fg-main);
+}
+
+/* ==========================================================================
+   Cabeçalho (Topbar)
+   ========================================================================== */
+.topbar {
+    background-color: var(--bg-panel);
+    border-bottom: 1px solid var(--bg-hover);
+    padding: 15px 25px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.topbar h1 {
+    font-size: 18px;
+    letter-spacing: 0.5px;
+    color: var(--accent-blue);
+}
+
+/* ==========================================================================
+   Navegação (Abas)
+   ========================================================================== */
+.tabs {
+    background-color: var(--bg-panel);
+    display: flex;
+    border-bottom: 1px solid var(--bg-hover);
+    padding: 0 15px;
+}
+
+.tab-btn {
+    background: transparent;
+    color: var(--fg-muted);
+    border: none;
+    border-bottom: 3px solid transparent;
+    padding: 12px 20px;
+    font-size: 14px;
+    font-family: var(--font-ui);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.tab-btn:hover {
+    color: var(--fg-main);
+    background-color: var(--bg-hover);
+}
+
+.tab-btn.active {
+    color: var(--accent-blue);
+    border-bottom: 3px solid var(--accent-blue);
+}
+
+/* ==========================================================================
+   Área de Conteúdo Principal
+   ========================================================================== */
+#content-area {
+    padding: 25px;
+    flex-grow: 1;
+    overflow-y: auto;
+}
+
+/* ==========================================================================
+   Cartões / Paineis (Para os Gráficos e KPIs)
+   ========================================================================== */
+.card {
+    background-color: var(--bg-panel);
+    border: 1px solid var(--bg-hover);
+    border-radius: 6px;
+    padding: 20px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+/* ==========================================================================
+   Elementos de Status (Semáforos)
+   ========================================================================== */
+#status-badge {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.status-online {
+    background-color: rgba(166, 226, 46, 0.1); /* Fundo verde translúcido */
+    color: var(--accent-green);
+    border: 1px solid var(--accent-green);
+}
+
+.status-offline {
+    background-color: rgba(249, 38, 114, 0.1); /* Fundo vermelho translúcido */
+    color: var(--accent-pink);
+    border: 1px solid var(--accent-pink);
+}
+
+/* ==========================================================================
+   Código e Logs
+   ========================================================================== */
+code, pre {
+    font-family: var(--font-mono);
+    background-color: var(--bg-base);
+    color: var(--accent-yellow);
+    padding: 2px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--bg-hover);
+}
