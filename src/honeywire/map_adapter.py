@@ -76,7 +76,9 @@ def _holes(node, found: list[str]) -> None:
 def make_runner(exe="codebase-memory-mcp"):
     # Se o comando for recusado, olhe a ajuda da ferramenta.
     def runner(tool, **kwargs):
-        cmd = [exe, "cli", "--quiet", "--format", "json", tool]
+        cmd = [exe, "cli", "--quiet", tool]
+        if tool != "index_repository":
+            cmd.extend(("--format", "json"))
         for key, value in kwargs.items():
             flag = "--" + key.replace("_", "-")
             if isinstance(value, bool):

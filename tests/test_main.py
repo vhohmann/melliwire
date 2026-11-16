@@ -1,6 +1,7 @@
 import json
 
 from honeywire.__main__ import MapError, main, map_folder
+from honeywire.map_adapter import make_runner
 
 
 def test_unknown_folder_is_indexed_then_mapped(tmp_path, capsys):
@@ -42,3 +43,24 @@ def test_missing_folder_does_not_call_the_tool(tmp_path):
     else:
         raise AssertionError("aceitou pasta inexistente")
     assert calls == []
+
+
+def test_format_follows_the_tool_name(monkeypatch):
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+
+        class Proc:
+            returncode = 0
+            stdout = "{}"
+            stderr = ""
+
+        return Proc()
+
+    monkeypatch.setattr("honeywire.map_adapter.subprocess.run", fake_run)
+    make_runner("exe")("list_projects")
+    make_runner("exe")("index_repository", repo_path="x")
+    assert seen[0] == ["exe", "cli", "--quiet", "list_projects", "--format", "json"]
+    assert seen[1][:4] == ["exe", "cli", "--quiet", "index_repository"]
+    assert "--format" not in seen[1]
