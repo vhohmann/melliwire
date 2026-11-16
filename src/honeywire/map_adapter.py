@@ -73,20 +73,27 @@ def _holes(node, found: list[str]) -> None:
             _holes(item, found)
 
 
-def default_runner(tool: str, **kwargs):
+def make_runner(exe="codebase-memory-mcp"):
     # Se o comando for recusado, olhe a ajuda da ferramenta.
-    cmd = ["codebase-memory-mcp", "cli", "--quiet", "--format", "json", tool]
-    for key, value in kwargs.items():
-        flag = "--" + key.replace("_", "-")
-        if isinstance(value, bool):
-            if value:
-                cmd.append(flag)
-        else:
-            cmd.extend((flag, str(value)))
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        raise CliError(proc.stderr.strip() or tool)
-    return json.loads(proc.stdout)
+    def runner(tool, **kwargs):
+        cmd = [exe, "cli", "--quiet", "--format", "json", tool]
+        for key, value in kwargs.items():
+            flag = "--" + key.replace("_", "-")
+            if isinstance(value, bool):
+                if value:
+                    cmd.append(flag)
+            else:
+                cmd.extend((flag, str(value)))
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise CliError(proc.stderr.strip() or tool)
+        return json.loads(proc.stdout)
+
+    return runner
+
+
+def default_runner(tool, **kwargs):
+    return make_runner()(tool, **kwargs)
 
 
 def _project(runner, root: Path) -> str | None:

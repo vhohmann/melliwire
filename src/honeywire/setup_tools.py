@@ -1,0 +1,288 @@
+"""Baixa o indexador e o modelo local na pasta do usuário."""
+
+import hashlib
+import json
+import os
+import platform
+import shutil
+import socket
+import subprocess
+import tarfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+GGUF_NAME = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+GGUF_URL = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/" + GGUF_NAME
+MODEL_NAME = "qwen2.5-0.5b-instruct"
+MODEL_HOST = "127.0.0.1"
+MODEL_PORT = 11434
+_INDEX_LOCK = threading.Lock()
+_MODEL_LOCK = threading.Lock()
+
+
+class SetupError(Exception):
+    pass
+
+
+def data_dir() -> Path:
+    if os.name == "nt":
+        root = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(root) / "honeywire"
+    return Path.home() / ".honeywire"
+
+
+def host_kind():
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    if system == "darwin":
+        os_name = "darwin"
+    elif system == "linux":
+        os_name = "linux"
+    else:
+        os_name = "windows"
+    arch = "arm64" if machine in {"arm64", "aarch64"} else "amd64"
+    return os_name, arch
+
+
+def indexer_asset_name(os_name, arch) -> str:
+    if os_name == "linux":
+        return f"codebase-memory-mcp-linux-{arch}-portable.tar.gz"
+    ext = "zip" if os_name == "windows" else "tar.gz"
+    return f"codebase-memory-mcp-{os_name}-{arch}.{ext}"
+
+
+def pick_release_asset(assets, os_name, arch):
+    want = indexer_asset_name(os_name, arch)
+    for asset in assets:
+        if asset.get("name") == want:
+            return asset
+    return None
+
+
+def _arch_ok(name, arch) -> bool:
+    tokens = ("x64", "amd64", "x86_64") if arch == "amd64" else ("arm64", "aarch64")
+    return any(token in name for token in tokens)
+
+
+def pick_llama_asset(assets, os_name, arch):
+    matches = []
+    for asset in assets:
+        name = str(asset.get("name", "")).lower()
+        if not (name.endswith(".zip") or name.endswith(".tar.gz")):
+            continue
+        fits = (
+            (os_name == "windows" and "win" in name)
+            or (os_name == "darwin" and ("macos" in name or "osx" in name))
+            or (os_name == "linux" and ("ubuntu" in name or "linux" in name))
+        )
+        if fits and _arch_ok(name, arch):
+            heavy = any(skip in name for skip in ("cuda", "vulkan", "sycl", "rocm"))
+            matches.append((2 if heavy else 0 if ("avx2" in name or "cpu" in name) else 1, asset))
+    if not matches:
+        return None
+    return sorted(matches, key=lambda item: item[0])[0][1]
+
+
+def _checksum_for(text, filename):
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] and Path(parts[-1]).name == filename:
+            if len(parts[0]) == 64:
+                return parts[0].lower()
+    return None
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _download(url, dest: Path, status=None, label="") -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_suffix(dest.suffix + ".part")
+    if status and label:
+        status(label)
+    request = urllib.request.Request(url, headers={"User-Agent": "honeywire"})
+    with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as handle:
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            handle.write(chunk)
+    partial.replace(dest)
+
+
+def _latest(repo):
+    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "honeywire"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.loads(response.read().decode())
+
+
+def _safe_extract(archive: Path, dest: Path, message: str) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as packed:
+            for info in packed.infolist():
+                if info.filename.startswith("/") or ".." in Path(info.filename).parts:
+                    raise SetupError(message)
+            packed.extractall(dest)
+        return
+    with tarfile.open(archive) as packed:
+        for member in packed.getmembers():
+            if member.name.startswith("/") or ".." in Path(member.name).parts:
+                raise SetupError(message)
+        packed.extractall(dest)
+
+
+def _find(root: Path, names: set[str]) -> Path | None:
+    for path in root.rglob("*"):
+        if path.is_file() and path.name.lower() in names:
+            return path
+    return None
+
+
+def _verified_asset(release, asset, dest: Path, status, label) -> Path:
+    message = "Não consegui baixar o indexador."
+    if not dest.exists() or dest.stat().st_size == 0:
+        _download(asset["browser_download_url"], dest, status, label)
+    checksums = next((item for item in release["assets"] if item.get("name") == "checksums.txt"), None)
+    if checksums is None:
+        dest.unlink(missing_ok=True)
+        raise SetupError(message)
+    check_path = dest.with_name(dest.name + ".sha")
+    _download(checksums["browser_download_url"], check_path)
+    expected = _checksum_for(check_path.read_text(encoding="utf-8", errors="replace"), dest.name)
+    if not expected or _sha256(dest) != expected:
+        dest.unlink(missing_ok=True)
+        raise SetupError(message)
+    return dest
+
+
+def ensure_indexer(status=None) -> str:
+    with _INDEX_LOCK:
+        found = shutil.which("codebase-memory-mcp")
+        if found:
+            return found
+        unpacked = data_dir() / "indexer"
+        ready = _find(unpacked, {"codebase-memory-mcp", "codebase-memory-mcp.exe"})
+        if ready:
+            return str(ready)
+        os_name, arch = host_kind()
+        message = "Não consegui baixar o indexador."
+        try:
+            release = _latest("DeusData/codebase-memory-mcp")
+            asset = pick_release_asset(release.get("assets") or [], os_name, arch)
+            if asset is None:
+                raise SetupError(message)
+            archive = _verified_asset(
+                release,
+                asset,
+                data_dir() / "downloads" / asset["name"],
+                status,
+                "Downloading the indexer.",
+            )
+            _safe_extract(archive, unpacked, message)
+            ready = _find(unpacked, {"codebase-memory-mcp", "codebase-memory-mcp.exe"})
+            if ready is None:
+                raise SetupError(message)
+            if os.name != "nt":
+                ready.chmod(0o755)
+        except SetupError:
+            raise
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, zipfile.BadZipFile, tarfile.TarError):
+            raise SetupError(message) from None
+        return str(ready)
+
+
+def _llama_release_asset():
+    # releases/latest is only a tag pointer and has no binaries.
+    os_name, arch = host_kind()
+    url = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "honeywire"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        releases = json.loads(response.read().decode())
+    for release in releases:
+        asset = pick_llama_asset(release.get("assets") or [], os_name, arch)
+        if asset:
+            return asset
+    return None
+
+
+def _llama_binary() -> Path:
+    unpacked = data_dir() / "llama"
+    ready = _find(unpacked, {"llama-server", "llama-server.exe"})
+    if ready:
+        return ready
+    message = "Não consegui baixar o modelo."
+    asset = _llama_release_asset()
+    if asset is None:
+        raise SetupError(message)
+    archive = data_dir() / "downloads" / asset["name"]
+    if not archive.exists() or archive.stat().st_size == 0:
+        _download(asset["browser_download_url"], archive)
+    _safe_extract(archive, unpacked, message)
+    ready = _find(unpacked, {"llama-server", "llama-server.exe"})
+    if ready is None:
+        raise SetupError(message)
+    if os.name != "nt":
+        ready.chmod(0o755)
+    return ready
+
+
+def _port_open() -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(0.3)
+        return sock.connect_ex((MODEL_HOST, MODEL_PORT)) == 0
+
+
+def ensure_model(status=None) -> None:
+    os.environ["MODEL_NAME"] = MODEL_NAME
+    if _port_open():
+        if status:
+            status("Model ready")
+        return
+    with _MODEL_LOCK:
+        if _port_open():
+            if status:
+                status("Model ready")
+            return
+        gguf = data_dir() / "models" / GGUF_NAME
+        try:
+            if not gguf.exists() or gguf.stat().st_size < 300_000_000:
+                _download(GGUF_URL, gguf, status, "Downloading the model.")
+            if status:
+                status("Starting the model.")
+            binary = _llama_binary()
+            flags = {}
+            if os.name == "nt":
+                flags["creationflags"] = subprocess.CREATE_NO_WINDOW
+            else:
+                flags["start_new_session"] = True
+            log_path = data_dir() / "llama-server.log"
+            log_handle = log_path.open("ab")
+            subprocess.Popen(
+                [str(binary), "-m", str(gguf), "--host", MODEL_HOST, "--port", str(MODEL_PORT)],
+                stdout=log_handle,
+                stderr=log_handle,
+                **flags,
+            )
+            log_handle.close()
+        except SetupError:
+            raise
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, zipfile.BadZipFile, tarfile.TarError):
+            raise SetupError("Não consegui baixar o modelo.") from None
+    for _ in range(60):
+        if _port_open():
+            if status:
+                status("Model ready")
+            return
+        time.sleep(1)
+    raise SetupError("Não consegui iniciar o modelo.")

@@ -31,6 +31,10 @@ flowchart LR
 
 ## Mapa
 
+Na pasta do Honeywire, `$env:PYTHONPATH = "src"; python -m honeywire CAMINHO` lê a pasta, indexa se precisar e imprime o mapa.
+
+Sem argumento, `python -m honeywire` abre a janela para escolher a pasta. Com uma pasta, o comando ainda imprime o mapa.
+
 O adaptador roda `codebase-memory-mcp cli` com o daemon já iniciado e grava um digest, não o código.
 
 O digest leva: árvore de pastas ignorando `.git`, `node_modules`, `vendored` e lockfiles; linguagens e hotspots de `get_architecture`; arquivos de config, env, CI, Docker, Kubernetes e docs achados por `search_code`; rotas e serviços de `trace_path` nos modos `topology` e `run`.
