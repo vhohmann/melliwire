@@ -4,6 +4,18 @@ Este repositório guarda o sistema.
 
 Produto novo, ao lado do [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp). Esse projeto não é alterado: ele só é chamado pela CLI (`index_repository`, `get_architecture`, `search_graph`, `search_code`, `trace_path`). Só entra sistema que o operador administra. O agente observa apenas os caminhos plantados e os sinais nativos de erro, nunca o disco inteiro e nunca o conteúdo dos arquivos.
 
+## Como rodar o mapa
+
+Sem argumentos, abre a janela:
+
+```
+python -m honeywire
+```
+
+A primeira abertura baixa o indexador e o Qwen 2.5 0.5B e sobe o servidor local em `127.0.0.1:11434`. Os arquivos ficam em `%LOCALAPPDATA%\honeywire`, fora deste repositório. Com um caminho, imprime o JSON redigido e não abre a janela. Esse modo baixa o indexador se faltar, e não baixa o modelo.
+
+A janela lista, com uma nota fixa de proteção: Config files 9, Calls 8, Routes 8, Hot functions 6, Folders 3, Languages 1. Calls também aparece como diagrama: quem chama fica à esquerda e a função chamada à direita. Lista vazia: `None in this repo.` Pasta sem código: `No code found in this folder.` Se a árvore de trabalho não tem fonte, o mapa usa o último commit. Pastas `.cursor` não entram. A janela ainda não planta isca.
+
 ## O que a primeira entrega faz
 
 - Enrola um repositório, os hosts onde esse código roda e zonas de plantio pré-aprovadas.
@@ -48,7 +60,7 @@ flowchart LR
 
 O adaptador roda `codebase-memory-mcp cli` com o daemon já iniciado e grava um digest, não o código.
 
-O digest leva: árvore de pastas ignorando `.git`, `node_modules`, `vendored` e lockfiles; linguagens e hotspots de `get_architecture`; arquivos de config, env, CI, Docker, Kubernetes e docs achados por `search_code`; rotas e serviços de `trace_path` nos modos `topology` e `run`.
+O digest leva: árvore de pastas ignorando `.git`, `node_modules`, `vendored` e lockfiles; linguagens e hotspots de `get_architecture`; arquivos de config, env, CI, Docker, Kubernetes e docs achados por `search_code`; rotas e serviços de `trace_path` nos modos `topology` e `run`; e `calls`, no máximo 12 linhas `caller -> callee`, de `trace_path` no modo `calls` para até três pontos de entrada.
 
 Não entra no prompt valor de segredo, `.env` real, nem trecho de código. Se o índice não cobrir um caminho, `check_index_coverage` marca o buraco e o plantio não inventa lugar ali. Esse mesmo mapa guia o que a API simulada vai responder.
 
@@ -56,8 +68,8 @@ Não entra no prompt valor de segredo, `.env` real, nem trecho de código. Se o 
 
 Um único cliente: `POST {base}/chat/completions`. Configuração: `MODEL_BASE_URL`, `MODEL_NAME`, `MODEL_API_KEY` opcional.
 
-- Agora: API hospedada.
-- Depois: o mesmo cliente apontando para um servidor local compatível (Ollama em `http://127.0.0.1:11434/v1` ou equivalente). Não há segundo planejador.
+- A janela já sobe esse servidor local. O plantio pela janela ainda não pede sugestão ao modelo.
+- Sem a janela, o mesmo cliente usa `MODEL_BASE_URL` ou `http://127.0.0.1:11434/v1`. Não há segundo planejador.
 
 O modelo devolve JSON: caminho relativo novo, tipo (`env`, `config`, `doc`, `ci`, `k8s`, `home`), nome camuflado no estilo do repositório, e uma frase de porquê. Ou, no caso do callback, devolve os códigos e o corpo da resposta HTTP falsa. O valor do token nunca vem do modelo. Sem API, um gerador por regra propõe nomes genéricos (`.env.backup`) para o mapa não ficar parado.
 
