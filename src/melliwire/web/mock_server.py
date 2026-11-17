@@ -5,16 +5,32 @@ import os
 import secrets
 import socketserver
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
 from http import cookies
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from honeywire.ui import EMPTY, map_view
 from melliwire.reports.html_export import generate_html_report
 
 DEFAULT_PORT = 8787
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+_BAIT_KINDS = {"Config files": "configs", "Folders": "folders"}
+
+
+def bait_places(view: dict) -> list[dict]:
+    places = []
+    for section in view.get("sections") or []:
+        kind = _BAIT_KINDS.get(section.get("title"))
+        if kind is None:
+            continue
+        for line in section.get("lines") or []:
+            if not isinstance(line, str) or line == EMPTY:
+                continue
+            places.append({"score": section["score"], "kind": kind, "path": line})
+    return places
 
 
 def _utc_now() -> str:
@@ -246,6 +262,10 @@ class ConsoleDataProvider:
         self.db_path = db_path or _default_db_path()
         self.mock = mock or not self.db_path.exists()
         self._mock_store = _build_mock_store() if self.mock else None
+        self._repo_lock = threading.Lock()
+        self._repo_mapping = False
+        self._repo_status = "Choose a folder."
+        self._repo_view = map_view({})
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=5.0)
@@ -405,6 +425,45 @@ class ConsoleDataProvider:
             })
 
         return {"tree": tree}
+
+    def get_repo_map(self) -> dict:
+        with self._repo_lock:
+            return {"status": self._repo_status, **self._repo_view}
+
+    def get_bait_spots(self) -> dict:
+        view = self.get_repo_map()
+        return {"status": view.get("status") or "Choose a folder.", "places": bait_places(view)}
+
+    def start_repo_map(self, path: str) -> dict:
+        path = path.strip() if isinstance(path, str) else ""
+        with self._repo_lock:
+            if self._repo_mapping:
+                return {"status": self._repo_status, **self._repo_view}
+            if not path:
+                self._repo_status = "Choose a folder."
+                return {"status": self._repo_status, **self._repo_view}
+            self._repo_mapping = True
+            self._repo_status = "Mapping."
+            current = {"status": self._repo_status, **self._repo_view}
+
+        def work():
+            from honeywire.__main__ import MapError, map_folder
+
+            try:
+                payload = map_folder(path)
+            except MapError as exc:
+                with self._repo_lock:
+                    self._repo_status = str(exc)
+                    self._repo_mapping = False
+                return
+            view = map_view(payload)
+            with self._repo_lock:
+                self._repo_view = view
+                self._repo_status = "Map ready."
+                self._repo_mapping = False
+
+        threading.Thread(target=work, daemon=True).start()
+        return current
 
     def get_tokens_and_drafts(self) -> dict:
         if self.mock:
@@ -622,6 +681,8 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int)
                 mime = "application/javascript; charset=utf-8"
             elif target.suffix == ".svg":
                 mime = "image/svg+xml"
+            elif target.suffix == ".woff2":
+                mime = "font/woff2"
 
             data = target.read_bytes()
             self.send_response(200)
@@ -661,6 +722,10 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int)
                 self._send_json(200, provider.get_analytics())
             elif path == "/api/v1/heatmap":
                 self._send_json(200, provider.get_heatmap())
+            elif path == "/api/v1/repo-map":
+                self._send_json(200, provider.get_repo_map())
+            elif path == "/api/v1/bait-spots":
+                self._send_json(200, provider.get_bait_spots())
             elif path == "/api/v1/tokens":
                 self._send_json(200, provider.get_tokens_and_drafts())
             elif path == "/api/v1/alarms":
@@ -691,7 +756,19 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int)
                 return
 
             path = urlparse(self.path).path
-            if path.startswith("/api/v1/drafts/approve/"):
+            if path == "/api/v1/repo-map":
+                try:
+                    length = int(self.headers.get("Content-Length", "0") or "0")
+                except ValueError:
+                    length = 0
+                raw = self.rfile.read(length) if length else b""
+                try:
+                    body = json.loads(raw.decode() or "{}")
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    body = {}
+                folder = body.get("path") if isinstance(body, dict) else ""
+                self._send_json(200, provider.start_repo_map(folder if isinstance(folder, str) else ""))
+            elif path.startswith("/api/v1/drafts/approve/"):
                 prop_id = path.split("/")[-1]
                 ok = provider.approve_proposal(prop_id)
                 self._send_json(200 if ok else 404, {"ok": ok})

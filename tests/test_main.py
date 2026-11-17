@@ -2,7 +2,7 @@ import json
 
 from honeywire.__main__ import MapError, main, map_folder
 from honeywire.map_adapter import call_lines, commit_view, make_runner
-from honeywire.ui import call_layout, map_sections
+from honeywire.ui import call_layout, map_sections, map_view
 
 
 def test_unknown_folder_is_indexed_then_mapped(tmp_path, capsys):
@@ -111,6 +111,54 @@ def test_call_lines_show_who_calls_whom():
     assert "Calls  8" in text
     assert "main -> Log" in text
     assert slug not in text
+
+
+def test_map_view_matches_the_window():
+    slug = "C-Users-toravi21-Desktop-cross-linked-crosslinked-crosslinked.logger.highlight"
+    view = map_view({
+        "languages": ["Python"],
+        "hotspots": [slug, "builtins.print"],
+        "routes": None,
+        "configs": ["README.md"],
+        "calls": ["main -> Log", "main -> load", "load -> db"],
+        "tree": [{"path": ".", "dirs": ["src"]}, {"path": "src", "dirs": []}],
+        "holes": ["."],
+    })
+    by_title = {section["title"]: section for section in view["sections"]}
+    assert view["empty"] is False
+    assert by_title["Config files"]["score"] == 9
+    assert by_title["Config files"]["lines"] == ["README.md"]
+    assert by_title["Languages"]["score"] == 1
+    assert by_title["Languages"]["lines"] == ["Python"]
+    assert by_title["Hot functions"]["lines"] == ["logger.highlight", "builtins.print"]
+    assert slug not in by_title["Hot functions"]["lines"]
+    assert by_title["Routes"]["lines"] == ["None in this repo."]
+    assert view["holes"] == ["The index did not cover this folder."]
+    assert view["calls"]["columns"] == [["main"], ["Log", "load"], ["db"]]
+    assert view["calls"]["edges"] == [["main", "Log"], ["main", "load"], ["load", "db"]]
+    assert map_sections({
+        "languages": ["Python"],
+        "hotspots": [slug],
+        "configs": ["README.md"],
+        "tree": [{"path": "src", "dirs": []}],
+        "holes": ["."],
+    }).startswith("Config files  9")
+
+    empty = map_view({
+        "languages": None,
+        "hotspots": None,
+        "routes": None,
+        "configs": [],
+        "tree": [{"path": ".cursor", "dirs": ["plans"]}, {"path": ".cursor/plans", "dirs": []}],
+        "holes": [],
+    })
+    assert empty == {
+        "empty": True,
+        "message": "No code found in this folder.",
+        "calls": {"columns": [], "edges": []},
+        "sections": [],
+        "holes": [],
+    }
 
 
 def test_call_layout_places_callers_left():

@@ -10,7 +10,8 @@
     <header class="topbar">
         <h1>MelliWIRE Console</h1>
         <div style="display:flex; gap:12px; align-items:center;">
-            <a href="/api/v1/reports/html" style="background:var(--accent-blue); color:#1E1F1C; padding:6px 12px; border-radius:4px; text-decoration:none; font-weight:600; font-size:12px;">Exportar Dossiê HTML</a>
+            <a href="/api/v1/bait-spots" class="btn">Melhores lugares</a>
+            <a href="/api/v1/reports/html" class="btn">Exportar Dossiê HTML</a>
             <div id="status-badge" class="status-online">Servidor: Online</div>
         </div>
     </header>
@@ -18,6 +19,7 @@
     <nav class="tabs">
         <button data-tab="panorama" onclick="openTab('panorama')" class="tab-btn active">Visão Panorâmica</button>
         <button data-tab="mapa" onclick="openTab('mapa')" class="tab-btn">Mapa de Áreas</button>
+        <button data-tab="codigo" onclick="openTab('codigo')" class="tab-btn">Mapa do código</button>
         <button data-tab="iscas" onclick="openTab('iscas')" class="tab-btn">Monitor de Iscas</button>
         <button data-tab="sessoes" onclick="openTab('sessoes')" class="tab-btn">Sessões de Engajamento</button>
     </nav>

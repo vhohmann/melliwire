@@ -80,6 +80,29 @@ def test_digest_drops_snippets_and_redacts(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0] == 1
 
 
+def test_call_trace_uses_the_qualified_name(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    qualified = "C-Users-demo.pkg.main"
+    seen = []
+
+    def runner(tool, **kwargs):
+        if tool == "list_projects":
+            return {"projects": [{"name": "demo", "root_path": str(root.resolve())}]}
+        if tool == "get_architecture":
+            return {"entry_points": {"cols": ["qn"], "rows": [[qualified]]}}
+        if tool == "trace_path" and kwargs.get("mode") == "calls":
+            seen.append(kwargs.get("function_name"))
+            if kwargs.get("function_name") != qualified:
+                return {"status": "ambiguous", "message": "4 matches", "suggestions": []}
+            return {"callees": {"groups": [{"qn_prefix": "C-Users-demo.pkg", "rows": [["load", 1]]}]}}
+        return {}
+
+    payload = build_digest(root, runner=runner)
+    assert seen == [qualified]
+    assert payload["calls"] == ["pkg.main -> pkg.load"]
+
+
 def test_secret_in_a_kept_path_drops_the_digest(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()

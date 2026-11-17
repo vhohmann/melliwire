@@ -1,28 +1,89 @@
-/* ==========================================================================
-   Variáveis Globais - Paleta Monokai (VS Code Clássico)
-   ========================================================================== */
-:root {
-    --bg-base: #272822;       /* Fundo principal (Grafite) */
-    --bg-panel: #1E1F1C;      /* Fundo de painéis e abas (Mais escuro) */
-    --bg-hover: #3E3D32;      /* Hover e seleções (Cinza quente) */
-    
-    --fg-main: #F8F8F2;       /* Texto primário (Off-white) */
-    --fg-muted: #8F908A;      /* Texto secundário (Cinza médio) */
-    
-    --accent-blue: #66D9EF;   /* Destaques, Links e Abas ativas */
-    --accent-green: #A6E22E;  /* Sucesso, Online, Iscas intactas */
-    --accent-pink: #F92672;   /* Alertas críticos, XSS bloqueado, Offline */
-    --accent-orange: #FD971F; /* Alertas médios, Avisos */
-    --accent-yellow: #E6DB74; /* Destaques de código, TTL curto */
-    --accent-purple: #AE81FF; /* Dados secundários ou métricas neutras */
-
-    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    --font-mono: Consolas, "Courier New", monospace;
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/geist-sans-latin-400-normal.woff2") format("woff2");
 }
 
-/* ==========================================================================
-   Reset e Configurações Base
-   ========================================================================== */
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("fonts/geist-sans-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/geist-sans-latin-600-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("fonts/geist-sans-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/geist-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("fonts/geist-mono-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/geist-mono-latin-600-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("fonts/geist-mono-latin-700-normal.woff2") format("woff2");
+}
+
+:root {
+    --bg-base: #000000;
+    --bg-panel: #181818;
+    --bg-card: #1F1F1F;
+    --bg-hover: #272727;
+    --bg-border: #313131;
+
+    --fg-main: #FFFFFF;
+    --fg-muted: #9B9B9B;
+
+    --accent-blue: #8FB4BA;
+    --accent-green: #A3B07A;
+    --accent-pink: #D08A94;
+    --accent-orange: #D4A888;
+    --accent-yellow: #D4C4A0;
+    --accent-purple: #B0A8C4;
+
+    --font-ui: "Geist", sans-serif;
+    --font-mono: "Geist Mono", monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 * {
     box-sizing: border-box;
     margin: 0;
@@ -33,8 +94,9 @@ body {
     font-family: var(--font-ui);
     background-color: var(--bg-base);
     color: var(--fg-main);
-    line-height: 1.6;
+    line-height: 20px;
     font-size: 14px;
+    font-variant-numeric: tabular-nums;
     height: 100vh;
     display: flex;
     flex-direction: column;
@@ -43,15 +105,17 @@ body {
 h1, h2, h3 {
     font-weight: 500;
     color: var(--fg-main);
+    text-wrap: balance;
 }
 
-/* ==========================================================================
-   Cabeçalho (Topbar)
-   ========================================================================== */
+p {
+    text-wrap: pretty;
+}
+
 .topbar {
     background-color: var(--bg-panel);
-    border-bottom: 1px solid var(--bg-hover);
-    padding: 15px 25px;
+    border-bottom: 1px solid var(--bg-border);
+    padding: 16px 24px;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -59,18 +123,19 @@ h1, h2, h3 {
 
 .topbar h1 {
     font-size: 18px;
-    letter-spacing: 0.5px;
-    color: var(--accent-blue);
+    line-height: 28px;
+    font-weight: 500;
+    background: linear-gradient(90deg, #FFFFFF, #9B9B9B);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
 }
 
-/* ==========================================================================
-   Navegação (Abas)
-   ========================================================================== */
 .tabs {
     background-color: var(--bg-panel);
     display: flex;
-    border-bottom: 1px solid var(--bg-hover);
-    padding: 0 15px;
+    border-bottom: 1px solid var(--bg-border);
+    padding: 0 16px;
 }
 
 .tab-btn {
@@ -78,11 +143,13 @@ h1, h2, h3 {
     color: var(--fg-muted);
     border: none;
     border-bottom: 3px solid transparent;
-    padding: 12px 20px;
+    padding: 12px 24px;
     font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
     font-family: var(--font-ui);
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: color 300ms var(--ease), background-color 300ms var(--ease), border-color 300ms var(--ease), transform 300ms var(--ease);
 }
 
 .tab-btn:hover {
@@ -91,63 +158,189 @@ h1, h2, h3 {
 }
 
 .tab-btn.active {
-    color: var(--accent-blue);
-    border-bottom: 3px solid var(--accent-blue);
+    color: #FFFFFF;
+    border-bottom-color: #FFFFFF;
 }
 
-/* ==========================================================================
-   Área de Conteúdo Principal
-   ========================================================================== */
+.tab-btn:active,
+.btn:active,
+.btn-approve:active,
+.btn-ack:active {
+    transform: scale(0.98);
+}
+
+.tab-btn:focus-visible,
+.btn:focus-visible,
+.btn-approve:focus-visible,
+.btn-ack:focus-visible {
+    outline: 2px solid #FFFFFF;
+    outline-offset: 2px;
+}
+
 #content-area {
-    padding: 25px;
+    padding: 24px;
     flex-grow: 1;
     overflow-y: auto;
 }
 
-/* ==========================================================================
-   Cartões / Paineis (Para os Gráficos e KPIs)
-   ========================================================================== */
 .card {
-    background-color: var(--bg-panel);
-    border: 1px solid var(--bg-hover);
+    background-color: var(--bg-card);
+    border: 1px solid var(--bg-border);
     border-radius: 6px;
-    padding: 20px;
-    margin-bottom: 20px;
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    padding: 24px;
+    margin-bottom: 24px;
 }
 
-/* ==========================================================================
-   Elementos de Status (Semáforos)
-   ========================================================================== */
+.call-map {
+    overflow-x: auto;
+    margin-top: 12px;
+}
+
+.repo-map-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+}
+
+.repo-map-form input {
+    flex: 1 1 240px;
+    min-width: 0;
+    background: var(--bg-base);
+    color: var(--fg-main);
+    border: 1px solid var(--bg-border);
+    border-radius: 4px;
+    padding: 8px 12px;
+    font: 14px/20px var(--font-mono);
+}
+
+.repo-map-form input:focus-visible {
+    outline: 2px solid #FFFFFF;
+    outline-offset: 2px;
+}
+
+.repo-map-form p {
+    flex: 1 0 100%;
+    color: var(--fg-muted);
+}
+
+#content-area.is-entering .card {
+    animation: card-rise 600ms var(--ease) both;
+}
+
+#content-area.is-entering .card:nth-child(2) { animation-delay: 50ms; }
+#content-area.is-entering .card:nth-child(3) { animation-delay: 100ms; }
+#content-area.is-entering .card:nth-child(4) { animation-delay: 150ms; }
+#content-area.is-entering .card:nth-child(5) { animation-delay: 200ms; }
+#content-area.is-entering .card:nth-child(6) { animation-delay: 250ms; }
+
+@keyframes card-rise {
+    from {
+        clip-path: inset(0 0 100% 0);
+        transform: translateY(8px);
+    }
+    to {
+        clip-path: inset(0);
+        transform: none;
+    }
+}
+
+.btn,
+.btn-approve,
+.btn-ack {
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 20px;
+    cursor: pointer;
+    transition: background-color 300ms var(--ease), color 300ms var(--ease), opacity 300ms var(--ease), transform 300ms var(--ease);
+}
+
+.btn {
+    display: inline-block;
+    background: #FFFFFF;
+    color: #000000;
+    padding: 8px 12px;
+    border-radius: 4px;
+    border: none;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.btn:hover {
+    background: #9B9B9B;
+}
+
+.btn-approve {
+    background: var(--accent-green);
+    color: #000000;
+    border: none;
+    padding: 8px 12px;
+    border-radius: 4px;
+    font-weight: 700;
+}
+
+.btn-approve:hover {
+    opacity: 0.85;
+}
+
+.btn-ack {
+    background: var(--bg-hover);
+    color: var(--fg-main);
+    border: 1px solid var(--bg-border);
+    padding: 8px 12px;
+    border-radius: 2px;
+    font-weight: 600;
+}
+
+.btn-ack:hover {
+    background: var(--bg-border);
+}
+
 #status-badge {
     font-family: var(--font-mono);
     font-size: 12px;
-    padding: 4px 10px;
+    line-height: 16px;
+    padding: 4px 8px;
     border-radius: 4px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
 }
 
 .status-online {
-    background-color: rgba(166, 226, 46, 0.1); /* Fundo verde translúcido */
+    background-color: color-mix(in srgb, var(--accent-green) 12%, transparent);
     color: var(--accent-green);
     border: 1px solid var(--accent-green);
 }
 
 .status-offline {
-    background-color: rgba(249, 38, 114, 0.1); /* Fundo vermelho translúcido */
+    background-color: color-mix(in srgb, var(--accent-pink) 12%, transparent);
     color: var(--accent-pink);
     border: 1px solid var(--accent-pink);
 }
 
-/* ==========================================================================
-   Código e Logs
-   ========================================================================== */
 code, pre {
     font-family: var(--font-mono);
     background-color: var(--bg-base);
     color: var(--accent-yellow);
-    padding: 2px 5px;
-    border-radius: 3px;
-    border: 1px solid var(--bg-hover);
+    padding: 2px 4px;
+    border-radius: 2px;
+    border: 1px solid var(--bg-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tab-btn,
+    .btn,
+    .btn-approve,
+    .btn-ack {
+        transition-property: color, background-color, border-color, opacity;
+    }
+
+    .tab-btn:active,
+    .btn:active,
+    .btn-approve:active,
+    .btn-ack:active {
+        transform: none;
+    }
+
+    #content-area.is-entering .card {
+        animation: none;
+    }
 }

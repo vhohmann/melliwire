@@ -25,25 +25,6 @@ class CliError(RuntimeError):
     pass
 
 
-def _dbg(hypothesis, message, data) -> None:
-    # #region agent log
-    try:
-        line = json.dumps({
-            "sessionId": "d5c802",
-            "runId": "map",
-            "hypothesisId": hypothesis,
-            "location": "map_adapter.py",
-            "message": message,
-            "data": data,
-            "timestamp": __import__("time").time_ns() // 1_000_000,
-        })
-        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    except OSError:
-        pass
-    # #endregion
-
-
 def _strip(node):
     if isinstance(node, dict):
         kept = {}
@@ -156,9 +137,6 @@ def make_runner(exe="codebase-memory-mcp"):
                 cmd.extend((flag, str(value)))
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
-            # #region agent log
-            _dbg("B", "cli failed", {"tool": tool, "stderr": (proc.stderr or "")[:240]})
-            # #endregion
             raise CliError(proc.stderr.strip() or tool)
         return json.loads(proc.stdout)
 
@@ -264,9 +242,6 @@ def build_digest(root, *, runner=None) -> dict:
         project = _project(runner, root)
     except (CliError, json.JSONDecodeError, OSError):
         project = None
-    # #region agent log
-    _dbg("A", "project match", {"found": bool(project)})
-    # #endregion
 
     languages = hotspots = routes = None
     function = None
@@ -305,48 +280,20 @@ def build_digest(root, *, runner=None) -> dict:
                 found = []
             services.append({"mode": mode, "paths": found})
         names = [str(item) for item in entry[:3]] if isinstance(entry, list) else []
-        # #region agent log
-        entry_info = {"type": type(entry).__name__, "names": len(names)}
-        if isinstance(entry, list):
-            entry_info["count"] = len(entry)
-        elif isinstance(entry, dict):
-            entry_info["keys"] = [str(key) for key in list(entry)[:8]]
-            cols = entry.get("cols")
-            if isinstance(cols, list):
-                entry_info["cols"] = [str(col) for col in cols[:8]]
-        _dbg("F", "entry points", entry_info)
-        trace_notes = []
-        # #endregion
         for qualified in names:
             if len(calls) >= 12:
                 break
-            caller = qualified.rsplit(".", 1)[-1]
             try:
-                traced = _strip(runner("trace_path", project=project, mode="calls", function_name=caller))
-            except (CliError, json.JSONDecodeError, OSError) as exc:
-                # #region agent log
-                trace_notes.append({"caller": caller, "error": type(exc).__name__})
-                # #endregion
+                # The last segment is ambiguous when several entry points share it.
+                traced = _strip(runner("trace_path", project=project, mode="calls", function_name=qualified))
+            except (CliError, json.JSONDecodeError, OSError):
                 continue
-            produced = call_lines(traced, caller)
-            # #region agent log
-            callees = traced.get("callees") if isinstance(traced, dict) else None
-            groups = callees.get("groups") if isinstance(callees, dict) else None
-            trace_notes.append({
-                "caller": caller,
-                "keys": [str(key) for key in list(traced)[:8]] if isinstance(traced, dict) else type(traced).__name__,
-                "groups": len(groups) if isinstance(groups, list) else None,
-                "lines": len(produced),
-            })
-            # #endregion
+            produced = call_lines(traced, qualified)
             for line in produced:
                 if line not in calls:
                     calls.append(line)
                 if len(calls) >= 12:
                     break
-        # #region agent log
-        _dbg("G", "call traces", {"notes": trace_notes, "calls": len(calls)})
-        # #endregion
         try:
             holes = []
             _holes(_strip(runner("check_index_coverage", project=project, scopes=".")), holes)
@@ -356,9 +303,6 @@ def build_digest(root, *, runner=None) -> dict:
     tree = folder_tree(root)
     if not languages and not configs and not _disk_has_source(root):
         committed = commit_view(_commit_files(root))
-        # #region agent log
-        _dbg("F", "commit overlay", {"files": len(committed["configs"]) + len(committed["tree"]), "languages": bool(committed["languages"])})
-        # #endregion
         if committed["languages"] or committed["configs"] or len(committed["tree"]) > 1:
             tree = committed["tree"]
             languages = committed["languages"]
@@ -379,16 +323,6 @@ def build_digest(root, *, runner=None) -> dict:
     )
     if looks_secret(json.dumps(payload, ensure_ascii=False)):
         raise SecretInDigest("digest")
-    # #region agent log
-    _dbg("E", "digest summary", {
-        "tree": len(payload["tree"]),
-        "languages": payload["languages"] is not None,
-        "hotspots": payload["hotspots"] is not None,
-        "routes": payload["routes"] is not None,
-        "configs": len(payload["configs"]),
-        "holes": len(payload["holes"]),
-    })
-    # #endregion
     return payload
 
 

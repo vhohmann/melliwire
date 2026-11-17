@@ -1,4 +1,5 @@
 let currentTab = 'panorama';
+let shownTab = null;
 let severityFilter = 'all';
 
 // Proteção anti-XSS para textos que vêm da API
@@ -50,18 +51,18 @@ async function renderCurrentTab() {
                     <span><strong>4. Callback LLM:</strong> <span style="color:var(--accent-green)">● ${escapeHtml(pan.pipeline_status.engagement)}</span></span>
                 </div>
 
-                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:15px; margin-bottom:20px;">
-                    <div class="card"><div style="color:var(--fg-muted)">Iscas Plantadas</div><div style="font-size:26px; color:var(--accent-blue)">${k.total_iscas}</div></div>
-                    <div class="card"><div style="color:var(--fg-muted)">Iscas Ativadas</div><div style="font-size:26px; color:var(--accent-pink)">${k.iscas_ativadas}</div></div>
-                    <div class="card"><div style="color:var(--fg-muted)">Sondagens (Recon)</div><div style="font-size:26px; color:var(--accent-orange)">${k.recon_bloqueados}</div></div>
-                    <div class="card"><div style="color:var(--fg-muted)">Turnos Tier 2 (LLM)</div><div style="font-size:26px; color:var(--accent-purple)">${k.sessoes_tier2_llm}</div></div>
-                    <div class="card"><div style="color:var(--fg-muted)">Economia Cache Tier 1</div><div style="font-size:26px; color:var(--accent-green)">${escapeHtml(k.economia_cache)}</div></div>
-                    <div class="card"><div style="color:var(--fg-muted)">Cota Tokens LLM</div><div style="font-size:20px; color:var(--accent-yellow)">${k.consumo_tokens_llm} / ${k.teto_tokens_llm}</div></div>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:16px; margin-bottom:24px;">
+                    <div class="card"><div style="color:var(--fg-muted)">Iscas Plantadas</div><div style="font-size:24px; line-height:32px; color:var(--accent-blue)">${k.total_iscas}</div></div>
+                    <div class="card"><div style="color:var(--fg-muted)">Iscas Ativadas</div><div style="font-size:24px; line-height:32px; color:var(--accent-pink)">${k.iscas_ativadas}</div></div>
+                    <div class="card"><div style="color:var(--fg-muted)">Sondagens (Recon)</div><div style="font-size:24px; line-height:32px; color:var(--accent-orange)">${k.recon_bloqueados}</div></div>
+                    <div class="card"><div style="color:var(--fg-muted)">Turnos Tier 2 (LLM)</div><div style="font-size:24px; line-height:32px; color:var(--accent-purple)">${k.sessoes_tier2_llm}</div></div>
+                    <div class="card"><div style="color:var(--fg-muted)">Economia Cache Tier 1</div><div style="font-size:24px; line-height:32px; color:var(--accent-green)">${escapeHtml(k.economia_cache)}</div></div>
+                    <div class="card"><div style="color:var(--fg-muted)">Cota Tokens LLM</div><div style="font-size:20px; line-height:28px; color:var(--accent-yellow)">${k.consumo_tokens_llm} / ${k.teto_tokens_llm}</div></div>
                 </div>
 
-                <div style="display:grid; grid-template-columns: 2fr 1fr; gap:20px;">
+                <div style="display:grid; grid-template-columns: 2fr 1fr; gap:24px;">
                     <div class="card">
-                        <h3 style="margin-bottom:10px; color:var(--accent-blue)">Série Temporal de Eventos (Timeline)</h3>
+                        <h3 style="margin-bottom:12px">Série Temporal de Eventos (Timeline)</h3>
                         <div id="timeline-chart"></div>
                         <div style="font-size:12px; color:var(--fg-muted); margin-top:8px;">
                             <span style="color:var(--accent-blue)">■ Recon</span> &nbsp;
@@ -71,7 +72,7 @@ async function renderCurrentTab() {
                         </div>
                     </div>
                     <div class="card">
-                        <h3 style="margin-bottom:10px; color:var(--accent-blue)">Estado da Cobertura</h3>
+                        <h3 style="margin-bottom:12px">Estado da Cobertura</h3>
                         <div id="donut-chart"></div>
                         <div style="font-size:12px; color:var(--fg-muted); text-align:center;">
                             <span style="color:var(--accent-green)">● Íntegras</span> &nbsp;
@@ -82,12 +83,12 @@ async function renderCurrentTab() {
                 </div>
 
                 <div class="card">
-                    <h3 style="margin-bottom:10px; color:var(--accent-blue)">Grafo de Topologia e Caminho de Ataque</h3>
+                    <h3 style="margin-bottom:12px">Grafo de Topologia e Caminho de Ataque</h3>
                     <div id="topology-graph"></div>
                 </div>
 
                 <div class="card">
-                    <h3 style="margin-bottom:10px; color:var(--accent-blue)">Saúde dos Hosts Enrolados (SACL & Heartbeat)</h3>
+                    <h3 style="margin-bottom:12px">Saúde dos Hosts Enrolados (SACL & Heartbeat)</h3>
                     ${ana.host_health.map(h => `
                         <div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--bg-hover);">
                             <span><code>${escapeHtml(h.hostname)}</code></span>
@@ -111,7 +112,7 @@ async function renderCurrentTab() {
 
             area.innerHTML = `
                 <div class="card">
-                    <h3 style="margin-bottom:12px; color:var(--accent-blue)">Mapa de Superfície de Ataque & Zonas Aprovadas (MapDigest)</h3>
+                    <h3 style="margin-bottom:12px">Mapa de Superfície de Ataque & Zonas Aprovadas (MapDigest)</h3>
                     ${data.tree.map(node => {
                         const color = node.status === 'isca_tocada' ? 'var(--accent-pink)'
                                     : node.status === 'recon_burst' ? 'var(--accent-orange)'
@@ -132,6 +133,34 @@ async function renderCurrentTab() {
                 </div>
             `;
 
+        } else if (currentTab === 'codigo') {
+            const res = await fetch('/api/v1/repo-map');
+            if (!res.ok) throw new Error('Falha na API');
+            const data = await res.json();
+            const form = document.getElementById('repo-map-form');
+            if (!form || form.parentElement !== area) {
+                area.innerHTML = `
+                    <form id="repo-map-form" class="card repo-map-form">
+                        <input id="repo-map-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\\repo">
+                        <button type="submit" class="btn">Mapear</button>
+                        <p id="repo-map-status"></p>
+                    </form>
+                    <div id="repo-map-body"></div>
+                `;
+                document.getElementById('repo-map-form').addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    const input = document.getElementById('repo-map-path');
+                    await fetch('/api/v1/repo-map', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ path: input ? input.value : '' }),
+                    });
+                    renderCurrentTab();
+                });
+            }
+            paintRepoMap(data);
+
         } else if (currentTab === 'iscas') {
             const [tokRes, almRes] = await Promise.all([
                 fetch('/api/v1/tokens'),
@@ -151,13 +180,13 @@ async function renderCurrentTab() {
                     ${tokData.drafts.map(d => `
                         <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0;">
                             <div><code>${escapeHtml(d.path)}</code> (${escapeHtml(d.kind)}) — <span style="color:var(--fg-muted)">${escapeHtml(d.reason)}</span></div>
-                            <button onclick="postAction('/api/v1/drafts/approve/${escapeHtml(d.id)}')" style="background:var(--accent-green); color:#1E1F1C; border:none; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold;">Aprovar Plantio</button>
+                            <button onclick="postAction('/api/v1/drafts/approve/${escapeHtml(d.id)}')" class="btn-approve">Aprovar Plantio</button>
                         </div>
                     `).join('')}
                 </div>` : ''}
 
                 <div class="card">
-                    <h3 style="margin-bottom:10px; color:var(--accent-blue)">Inventário de Iscas Ativas & TTL</h3>
+                    <h3 style="margin-bottom:12px">Inventário de Iscas Ativas & TTL</h3>
                     <table style="width:100%; border-collapse:collapse; text-align:left;">
                         <thead><tr style="border-bottom:1px solid var(--bg-hover); color:var(--fg-muted);"><th>ID</th><th>Classe</th><th>Caminho</th><th>Origem</th><th>Estado</th><th>Expira em</th></tr></thead>
                         <tbody>
@@ -177,7 +206,7 @@ async function renderCurrentTab() {
 
                 <div class="card">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                        <h3 style="color:var(--accent-blue)">Linha do Tempo de Alarmes</h3>
+                        <h3>Linha do Tempo de Alarmes</h3>
                         <div>
                             Filtro:
                             <button onclick="severityFilter='all';renderCurrentTab()" class="tab-btn" style="padding:4px 8px;">Todos</button>
@@ -197,7 +226,7 @@ async function renderCurrentTab() {
                                     <td>${escapeHtml(a.user_name || '-')} / ${escapeHtml(a.process_name || '-')} (${escapeHtml(a.process_id || '-')})</td>
                                     <td>${escapeHtml(a.remote_addr || '-')}</td>
                                     <td><code>${escapeHtml(a.object_name || '-')}</code></td>
-                                    <td>${a.state === 'acknowledged' ? '<span style="color:var(--fg-muted)">Reconhecido</span>' : `<button onclick="postAction('/api/v1/alarms/ack/${escapeHtml(a.id)}')" style="background:var(--bg-hover); color:var(--fg-main); border:1px solid var(--fg-muted); padding:3px 8px; border-radius:3px; cursor:pointer;">Ack</button>`}</td>
+                                    <td>${a.state === 'acknowledged' ? '<span style="color:var(--fg-muted)">Reconhecido</span>' : `<button onclick="postAction('/api/v1/alarms/ack/${escapeHtml(a.id)}')" class="btn-ack">Ack</button>`}</td>
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -237,6 +266,7 @@ async function renderCurrentTab() {
 
         badge.className = 'status-online';
         badge.textContent = 'Servidor: Online';
+        playEntrance(area);
     } catch (err) {
         badge.className = 'status-offline';
         badge.textContent = 'Servidor: Offline';
@@ -246,3 +276,65 @@ async function renderCurrentTab() {
 // Polling a cada 3 segundos, conforme a arquitetura
 setInterval(renderCurrentTab, 3000);
 renderCurrentTab();
+
+function paintRepoMap(data) {
+    const status = document.getElementById('repo-map-status');
+    const body = document.getElementById('repo-map-body');
+    if (status) status.textContent = data.status || '';
+    if (!body) return;
+    const signature = JSON.stringify({
+        empty: data.empty,
+        message: data.message,
+        sections: data.sections,
+        holes: data.holes,
+        calls: data.calls,
+    });
+    if (body.dataset.signature === signature) return;
+    body.dataset.signature = signature;
+    if (data.empty) {
+        body.innerHTML = `<div class="card">${escapeHtml(data.message)}</div>`;
+        return;
+    }
+    body.innerHTML = `
+        <div class="card">
+            <h3 style="margin-bottom:8px">Quem chama quem</h3>
+            <p style="color:var(--fg-muted)">Quem chama fica à esquerda. O número ao lado de cada grupo é a prioridade de proteção.</p>
+            <div id="call-map" class="call-map"></div>
+        </div>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:16px;">
+            ${data.sections.map(section => `
+                <div class="card">
+                    <h3 style="margin-bottom:8px">${escapeHtml(section.title)}  ${section.score}</h3>
+                    ${section.lines.map(line => `<div style="font-family:var(--font-mono); white-space:pre;">${escapeHtml(line)}</div>`).join('')}
+                </div>
+            `).join('')}
+        </div>
+        ${data.holes.length ? `
+        <div class="card" style="border-color:var(--accent-orange);">
+            <h3 style="margin-bottom:8px; color:var(--accent-orange)">Holes</h3>
+            ${data.holes.map(line => `<div>${escapeHtml(line)}</div>`).join('')}
+        </div>` : ''}
+    `;
+    if (window.renderCallMap) window.renderCallMap('call-map', data.calls);
+}
+
+function playEntrance(area) {
+    if (shownTab === currentTab) return;
+    shownTab = currentTab;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        area.classList.remove('is-entering');
+        return;
+    }
+    area.classList.remove('is-entering');
+    void area.offsetWidth;
+    area.classList.add('is-entering');
+}
+
+document.getElementById('content-area').addEventListener('animationend', (event) => {
+    if (event.animationName !== 'card-rise') return;
+    const area = event.currentTarget;
+    const running = area.getAnimations({ subtree: true }).some(
+        (anim) => anim.animationName === 'card-rise' && anim.playState === 'running'
+    );
+    if (!running) area.classList.remove('is-entering');
+});

@@ -5,6 +5,15 @@ import threading
 TITLES = ("Languages", "Hot functions", "Config files", "Calls", "Routes", "Folders", "Holes")
 HOLE = "The index did not cover this folder."
 EMPTY = "None in this repo."
+NO_CODE = "No code found in this folder."
+SCORES = (
+    ("Config files", 9, "configs"),
+    ("Calls", 8, "calls"),
+    ("Routes", 8, "routes"),
+    ("Hot functions", 6, "hot"),
+    ("Folders", 3, "folders"),
+    ("Languages", 1, "languages"),
+)
 
 
 def _items(value) -> list[str]:
@@ -78,46 +87,14 @@ def call_layout(lines) -> tuple[list[list[str]], list[tuple[str, str]]]:
     return columns, edges
 
 
-def _dbg(hypothesis, location, message, data) -> None:
-    # #region agent log
-    try:
-        import json
-        import time
-
-        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "sessionId": "d5c802",
-                        "runId": "pre-fix",
-                        "hypothesisId": hypothesis,
-                        "location": location,
-                        "message": message,
-                        "data": data,
-                        "timestamp": int(time.time() * 1000),
-                    }
-                )
-                + "\n"
-            )
-    except OSError:
-        pass
-    # #endregion
-
-
 def draw_flow(canvas, lines, face="Segoe UI") -> None:
     import tkinter.font as tkfont
 
     canvas.delete("all")
     columns, edges = call_layout(lines)
-    # #region agent log
-    _dbg("B", "ui.py:draw_flow", "layout", {"lines": len(lines or []), "columns": len(columns), "edges": len(edges)})
-    # #endregion
     if not columns:
         canvas.create_text(16, 24, text=EMPTY, anchor="w", font=(face, 11))
         canvas.configure(scrollregion=(0, 0, 400, 48))
-        # #region agent log
-        _dbg("B", "ui.py:draw_flow", "empty canvas", {"items": len(canvas.find_all())})
-        # #endregion
         return
     font = tkfont.Font(font=(face, 11))
     pad_x, pad_y, gap_x, gap_y = 14, 8, 56, 16
@@ -140,58 +117,58 @@ def draw_flow(canvas, lines, face="Segoe UI") -> None:
         a1, b1, _a2, b2 = boxes[callee]
         canvas.create_line(x2, (y1 + y2) / 2, a1, (b1 + b2) / 2, arrow="last")
     canvas.configure(scrollregion=(0, 0, x, bottom))
-    # #region agent log
-    canvas.update_idletasks()
-    _dbg(
-        "D",
-        "ui.py:draw_flow",
-        "drawn",
-        {
-            "items": len(canvas.find_all()),
-            "scroll": canvas.cget("scrollregion"),
-            "width": canvas.winfo_width(),
-            "height": canvas.winfo_height(),
-            "req": canvas.winfo_reqheight(),
-            "bg": canvas.cget("background"),
-            "mapped": bool(canvas.winfo_ismapped()),
-        },
-    )
-    # #endregion
 
 
-def map_sections(payload) -> str:
+def _gathered(payload) -> dict:
     payload = payload if isinstance(payload, dict) else {}
     hot = [_short(name) for name in _items(payload.get("hotspots"))]
     if len(hot) > 12:
         hot = hot[:12] + [f"{len(hot) - 12} more"]
-    configs = _items(payload.get("configs"))
-    calls = _items(payload.get("calls"))
-    routes = _items(payload.get("routes"))
-    folders = _folders(payload.get("tree"))
-    languages = _items(payload.get("languages"))
-    # #region agent log
-    try:
-        import json as _json
-        import time as _time
-        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as _handle:
-            _handle.write(_json.dumps({"sessionId": "d5c802", "runId": "post-fix", "hypothesisId": "C", "location": "ui.py:map_sections", "message": "section counts", "data": {"configs": len(configs), "routes": len(routes), "hot": len(hot), "folders": len(folders), "languages": len(languages)}, "timestamp": int(_time.time() * 1000)}) + "\n")
-    except OSError:
-        pass
-    # #endregion
-    if not any((configs, calls, routes, hot, folders, languages)):
-        return "No code found in this folder."
+    parts = {
+        "configs": _items(payload.get("configs")),
+        "calls": _items(payload.get("calls")),
+        "routes": _items(payload.get("routes")),
+        "hot": hot,
+        "folders": _folders(payload.get("tree")),
+        "languages": _items(payload.get("languages")),
+        "holes": _items(payload.get("holes")),
+    }
+    return parts
+
+
+def map_view(payload) -> dict:
+    parts = _gathered(payload)
+    if not any(parts[key] for _title, _score, key in SCORES):
+        return {
+            "empty": True,
+            "message": NO_CODE,
+            "calls": {"columns": [], "edges": []},
+            "sections": [],
+            "holes": [],
+        }
+    columns, edges = call_layout(parts["calls"])
+    holes = [HOLE] if parts["holes"] == ["."] else parts["holes"]
+    return {
+        "empty": False,
+        "message": None,
+        "calls": {"columns": columns, "edges": [list(edge) for edge in edges]},
+        "sections": [
+            {"title": title, "score": score, "lines": parts[key] or [EMPTY]}
+            for title, score, key in SCORES
+        ],
+        "holes": holes,
+    }
+
+
+def map_sections(payload) -> str:
+    view = map_view(payload)
+    if view["empty"]:
+        return view["message"]
     lines = []
-    lines += _section("Config files", 9, configs)
-    lines += _section("Calls", 8, calls)
-    lines += _section("Routes", 8, routes)
-    lines += _section("Hot functions", 6, hot)
-    lines += _section("Folders", 3, folders)
-    lines += _section("Languages", 1, languages)
-    holes = _items(payload.get("holes"))
-    if holes == ["."]:
-        lines += ["Holes", HOLE]
-    elif holes:
-        lines += ["Holes", *holes]
+    for section in view["sections"]:
+        lines += _section(section["title"], section["score"], section["lines"])
+    if view["holes"]:
+        lines += ["Holes", *view["holes"]]
     return "\n".join(lines)
 
 
@@ -260,33 +237,11 @@ def open_window() -> None:
                 else:
                     box.insert("end", line + "\n", "line")
             box.see("1.0")
-            # #region agent log
-            window.update_idletasks()
-            _dbg(
-                "C",
-                "ui.py:show",
-                "before draw",
-                {
-                    "calls": len(calls),
-                    "arrows_in_text": text.count(" -> "),
-                    "no_code": text == "No code found in this folder.",
-                    "canvas_h": canvas.winfo_height(),
-                    "canvas_w": canvas.winfo_width(),
-                    "flow_h": flow.winfo_height(),
-                },
-            )
-            # #endregion
-            try:
-                if text == "No code found in this folder.":
-                    canvas.delete("all")
-                    canvas.configure(scrollregion=(0, 0, 0, 0))
-                else:
-                    draw_flow(canvas, calls, face)
-            except Exception as exc:
-                # #region agent log
-                _dbg("A", "ui.py:show", "draw failed", {"error": type(exc).__name__, "detail": str(exc)})
-                # #endregion
-                raise
+            if text == "No code found in this folder.":
+                canvas.delete("all")
+                canvas.configure(scrollregion=(0, 0, 0, 0))
+            else:
+                draw_flow(canvas, calls, face)
 
         window.after(0, write)
 

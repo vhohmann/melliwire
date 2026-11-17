@@ -7,7 +7,8 @@ from pathlib import Path
 import sys
 
 from melliwire.reports.html_export import generate_html_report
-from melliwire.web.mock_server import ConsoleDataProvider, run_console_server
+from melliwire.server import run_server
+from melliwire.web.mock_server import ConsoleDataProvider
 
 # Exit codes padronizados (§15 do .md)
 EXIT_OK = 0
@@ -161,7 +162,7 @@ def main() -> None:
     try:
         if args.command == "serve":
             db_path = Path(args.db) if args.db else None
-            run_console_server(host=args.host, port=args.port, db_path=db_path, mock=args.mock)
+            run_server(host=args.host, port=args.port, db_path=db_path, mock=args.mock)
             sys.exit(EXIT_OK)
 
         elif args.command == "export":
