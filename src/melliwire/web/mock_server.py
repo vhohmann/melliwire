@@ -13,6 +13,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from honeywire.ui import EMPTY, map_view
+from melliwire.api import ConsoleDataService, create_console_handler, validate_bind_address
+from melliwire.db import Database
 from melliwire.reports.html_export import generate_html_report
 
 DEFAULT_PORT = 8787
@@ -256,16 +258,39 @@ def _build_mock_store() -> dict:
 
 
 class ConsoleDataProvider:
-    """Motor de dados da Consola Visual. Opera via SQLite WAL ou Mock Memory."""
+    """Motor de dados da Consola Visual. Opera via SQLite WAL (ConsoleDataService) ou Mock Memory."""
 
-    def __init__(self, db_path: Path | None = None, mock: bool = False):
-        self.db_path = db_path or _default_db_path()
-        self.mock = mock or not self.db_path.exists()
+    def __init__(self, db_path: Path | None = None, mock: bool = False, db: Database | None = None):
+        self.db_path = db_path or (db.db_path if db and db.db_path else _default_db_path())
+        self._owns_db = False
+        self._db: Database | None = None
+        self._service: ConsoleDataService | None = None
+
+        if mock:
+            self.mock = True
+        elif db is not None:
+            self.mock = False
+            self._db = db
+            self._service = ConsoleDataService(db)
+        elif self.db_path.exists():
+            self.mock = False
+            self._db = Database(self.db_path, enforce_foreign_keys=False)
+            self._owns_db = True
+            self._service = ConsoleDataService(self._db)
+        else:
+            self.mock = True
+
         self._mock_store = _build_mock_store() if self.mock else None
         self._repo_lock = threading.Lock()
         self._repo_mapping = False
         self._repo_status = "Choose a folder."
         self._repo_view = map_view({})
+
+    def close(self) -> None:
+        if self._owns_db and self._db is not None:
+            self._db.close()
+            self._db = None
+            self._service = None
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=5.0)
@@ -276,6 +301,9 @@ class ConsoleDataProvider:
         return conn
 
     def log_audit(self, actor: str, action: str, obj: str, detail: str = "") -> None:
+        if not self.mock and self._db is not None:
+            self._db.append_audit(actor, action, obj, detail)
+            return
         entry = {
             "id": str(uuid.uuid4()),
             "actor": actor,
@@ -284,29 +312,16 @@ class ConsoleDataProvider:
             "detail": detail,
             "at": _utc_now(),
         }
-        if self.mock:
-            self._mock_store["audit_log"].append(entry)
-            return
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO audit_log (id, actor, action, object, detail, at) VALUES (?, ?, ?, ?, ?, ?)",
-                (entry["id"], entry["actor"], entry["action"], entry["object"], entry["detail"], entry["at"]),
-            )
+        self._mock_store["audit_log"].append(entry)
 
     def get_panorama(self) -> dict:
-        if self.mock:
-            tokens = self._mock_store["tokens"]
-            alarms = self._mock_store["alarms"]
-            sessions = self._mock_store["callback_sessions"]
-            zones = self._mock_store["approved_zones"]
-            hosts = self._mock_store["hosts"]
-        else:
-            with self._connect() as conn:
-                tokens = [dict(r) for r in conn.execute("SELECT id, origin, kind, state FROM tokens").fetchall()]
-                alarms = [dict(r) for r in conn.execute("SELECT id, origin, kind, severity FROM alarms").fetchall()]
-                sessions = [dict(r) for r in conn.execute("SELECT id, tier, turn_count, tokens_used FROM callback_sessions").fetchall()]
-                zones = [dict(r) for r in conn.execute("SELECT token_budget_hourly FROM approved_zones WHERE state='active'").fetchall()]
-                hosts = [dict(r) for r in conn.execute("SELECT id, state FROM hosts WHERE state != 'removed'").fetchall()]
+        if not self.mock and self._service is not None:
+            return self._service.get_panorama()
+        tokens = self._mock_store["tokens"]
+        alarms = self._mock_store["alarms"]
+        sessions = self._mock_store["callback_sessions"]
+        zones = self._mock_store["approved_zones"]
+        hosts = self._mock_store["hosts"]
 
         active_tokens = [t for t in tokens if t["state"] in ("planted", "tampered")]
         triggered_tokens = [t for t in tokens if t["state"] in ("tampered", "missing")]
@@ -338,16 +353,12 @@ class ConsoleDataProvider:
             },
         }
 
-    def get_analytics(self) -> dict:
-        if self.mock:
-            tokens = self._mock_store["tokens"]
-            hosts = self._mock_store["hosts"]
-            alarms = self._mock_store["alarms"]
-        else:
-            with self._connect() as conn:
-                tokens = [dict(r) for r in conn.execute("SELECT state FROM tokens").fetchall()]
-                hosts = [dict(r) for r in conn.execute("SELECT hostname, last_seen_at, audit_state, state FROM hosts WHERE state != 'removed'").fetchall()]
-                alarms = [dict(r) for r in conn.execute("SELECT origin, kind, occurred_at FROM alarms ORDER BY occurred_at ASC LIMIT 200").fetchall()]
+    def get_analytics(self, window: str = "24h") -> dict:
+        if not self.mock and self._service is not None:
+            return self._service.get_analytics(window=window)
+        tokens = self._mock_store["tokens"]
+        hosts = self._mock_store["hosts"]
+        alarms = self._mock_store["alarms"]
 
         buckets: dict[str, dict] = {}
         for a in alarms:
@@ -387,15 +398,11 @@ class ConsoleDataProvider:
         }
 
     def get_heatmap(self) -> dict:
-        if self.mock:
-            zones = self._mock_store["approved_zones"]
-            tokens = self._mock_store["tokens"]
-            alarms = self._mock_store["alarms"]
-        else:
-            with self._connect() as conn:
-                zones = [dict(r) for r in conn.execute("SELECT path_prefix, state FROM approved_zones").fetchall()]
-                tokens = [dict(r) for r in conn.execute("SELECT path, kind, origin, state FROM tokens").fetchall()]
-                alarms = [dict(r) for r in conn.execute("SELECT object_name, kind FROM alarms").fetchall()]
+        if not self.mock and self._service is not None:
+            return self._service.get_heatmap()
+        zones = self._mock_store["approved_zones"]
+        tokens = self._mock_store["tokens"]
+        alarms = self._mock_store["alarms"]
 
         tree = []
         seen_paths = set()
@@ -466,23 +473,10 @@ class ConsoleDataProvider:
         return current
 
     def get_tokens_and_drafts(self) -> dict:
-        if self.mock:
-            tokens = self._mock_store["tokens"]
-            drafts = [p for p in self._mock_store["proposals"] if p["state"] == "draft"]
-        else:
-            with self._connect() as conn:
-                tokens = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT id, system_id, host_id, zone_id, origin, kind, path, style, callback_host, state, planted_at, expires_at FROM tokens"
-                    ).fetchall()
-                ]
-                drafts = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT id, system_id, source, trigger_reason, payload_json, state, created_at FROM proposals WHERE state = 'draft'"
-                    ).fetchall()
-                ]
+        if not self.mock and self._service is not None:
+            return self._service.get_tokens()
+        tokens = self._mock_store["tokens"]
+        drafts = [p for p in self._mock_store["proposals"] if p["state"] == "draft"]
 
         formatted_drafts = []
         for d in drafts:
@@ -500,33 +494,22 @@ class ConsoleDataProvider:
 
         return {"tokens": tokens, "drafts": formatted_drafts}
 
-    def get_alarms(self) -> dict:
-        if self.mock:
-            alarms = self._mock_store["alarms"]
-        else:
-            with self._connect() as conn:
-                alarms = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT id, token_id, host_id, session_id, origin, severity, kind, user_name, process_name, process_id, object_name, remote_addr, user_agent, occurred_at, state FROM alarms ORDER BY occurred_at DESC LIMIT 200"
-                    ).fetchall()
-                ]
-        return {"alarms": alarms}
+    def get_alarms(self, **filters) -> dict:
+        if not self.mock and self._service is not None:
+            return self._service.get_alarms(**filters)
+        return {"alarms": self._mock_store["alarms"]}
 
-    def get_sessions(self) -> dict:
-        if self.mock:
-            sessions = self._mock_store["callback_sessions"]
-        else:
-            with self._connect() as conn:
-                sessions = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT id, token_id, remote_addr, tier, turn_count, tokens_used, history_json, created_at, last_seen_at FROM callback_sessions ORDER BY last_seen_at DESC LIMIT 50"
-                    ).fetchall()
-                ]
+    def get_sessions(self, *, token_id: str | None = None, tier: str | None = None, record_audit: bool = False) -> dict:
+        if not self.mock and self._service is not None:
+            return self._service.get_sessions(token_id=token_id, tier=tier, record_audit=record_audit)
+        sessions = self._mock_store["callback_sessions"]
 
         parsed = []
         for s in sessions:
+            if token_id and s.get("token_id") != token_id:
+                continue
+            if tier and s.get("tier") != tier:
+                continue
             try:
                 turns = json.loads(s.get("history_json") or "[]")
             except json.JSONDecodeError:
@@ -543,40 +526,31 @@ class ConsoleDataProvider:
         return {"sessions": parsed}
 
     def approve_proposal(self, proposal_id: str, actor: str = "local\\console") -> bool:
-        now = _utc_now()
-        if self.mock:
-            for p in self._mock_store["proposals"]:
-                if p["id"] == proposal_id and p["state"] == "draft":
-                    p["state"] = "approved"
-                    self.log_audit(actor, "approve", proposal_id, "Aprovado via Consola Local")
-                    return True
-            return False
-
-        with self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE proposals SET state = 'approved', decided_by = ?, decided_at = ? WHERE id = ? AND state = 'draft'",
-                (actor, now, proposal_id),
-            )
-            if cur.rowcount > 0:
+        if not self.mock and self._service is not None:
+            return self._service.approve_proposal(proposal_id, actor=actor)
+        for p in self._mock_store["proposals"]:
+            if p["id"] == proposal_id and p["state"] == "draft":
+                p["state"] = "approved"
                 self.log_audit(actor, "approve", proposal_id, "Aprovado via Consola Local")
                 return True
         return False
 
-    def ack_alarm(self, alarm_id: str, actor: str = "local\\console") -> bool:
-        if self.mock:
-            for a in self._mock_store["alarms"]:
-                if a["id"] == alarm_id:
-                    a["state"] = "acknowledged"
-                    self.log_audit(actor, "ack", alarm_id, "Alarme reconhecido via Consola Local")
-                    return True
-            return False
+    def reject_proposal(self, proposal_id: str, actor: str = "local\\console") -> bool:
+        if not self.mock and self._service is not None:
+            return self._service.reject_proposal(proposal_id, actor=actor)
+        for p in self._mock_store["proposals"]:
+            if p["id"] == proposal_id and p["state"] == "draft":
+                p["state"] = "rejected"
+                self.log_audit(actor, "reject", proposal_id, "Rejeitado via Consola Local")
+                return True
+        return False
 
-        with self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE alarms SET state = 'acknowledged' WHERE id = ? AND state = 'new'",
-                (alarm_id,),
-            )
-            if cur.rowcount > 0:
+    def ack_alarm(self, alarm_id: str, actor: str = "local\\console") -> bool:
+        if not self.mock and self._service is not None:
+            return self._service.ack_alarm(alarm_id, actor=actor)
+        for a in self._mock_store["alarms"]:
+            if a["id"] == alarm_id:
+                a["state"] = "acknowledged"
                 self.log_audit(actor, "ack", alarm_id, "Alarme reconhecido via Consola Local")
                 return True
         return False
@@ -621,12 +595,34 @@ class ReusableThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPSe
     daemon_threads = True
 
 
-def create_handler(provider: ConsoleDataProvider, session_token: str, port: int):
-    allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+def create_handler(provider: ConsoleDataProvider, session_token: str, port: int | None = None):
+    if not provider.mock and provider._service is not None:
+        return create_console_handler(
+            provider._service,
+            session_token=session_token,
+            port=port,
+            static_dir=STATIC_DIR,
+            extra_get_routes={
+                "/api/v1/repo-map": lambda _qs=None: (200, provider.get_repo_map()),
+                "/api/v1/bait-spots": lambda _qs=None: (200, provider.get_bait_spots()),
+            },
+            extra_post_routes={
+                "/api/v1/repo-map": lambda body: (
+                    200,
+                    provider.start_repo_map(body.get("path", "") if isinstance(body, dict) and isinstance(body.get("path"), str) else ""),
+                ),
+            },
+        )
 
     class ConsoleRequestHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             pass
+
+        def _allowed_origins(self) -> set[str]:
+            real_port = port if (port is not None and port > 0) else (
+                self.server.server_address[1] if getattr(self, "server", None) else DEFAULT_PORT
+            )
+            return {f"http://127.0.0.1:{real_port}", f"http://localhost:{real_port}", f"http://[::1]:{real_port}"}
 
         def _send_security_headers(self):
             self.send_header(
@@ -650,11 +646,12 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int)
             return False
 
         def _check_csrf_origin(self) -> bool:
+            allowed = self._allowed_origins()
             origin = self.headers.get("Origin", "")
             if origin:
-                return origin in allowed_origins
+                return origin in allowed
             referer = self.headers.get("Referer", "")
-            return any(referer.startswith(o) for o in allowed_origins)
+            return any(referer.startswith(o) for o in allowed)
 
         def _send_json(self, status: int, payload: dict):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

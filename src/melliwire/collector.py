@@ -11,7 +11,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from melliwire.db import ensure_schema, get_connection
+from melliwire.db import Database, ensure_schema, get_connection
+from melliwire.secrets_store import protect_secret, unprotect_secret
 
 MAX_BODY_SIZE = 262144  # 256 KB (§12.2)
 TIMESTAMP_WINDOW_SECONDS = 300  # ±5 min (§12.2)
@@ -141,6 +142,8 @@ class WebhookDispatcher:
     def send(self, payload: dict, skip_recon: bool = True) -> bool:
         if not self.url:
             return False
+        if payload.get("origin") == "selftest":
+            return False
         if skip_recon and payload.get("kind") == "recon_burst":
             return False
 
@@ -175,14 +178,31 @@ class Collector:
         webhook_url: str | None = None,
         webhook_secret: str | None = None,
         adaptive_engine=None,
+        db: Database | None = None,
     ):
-        self.conn = conn or get_connection(db_path)
+        self.db = db
+        if conn is not None:
+            self.conn = conn
+        elif db is not None and db._shared_conn is not None:
+            self.conn = db._shared_conn
+        elif db is not None and db.db_path is not None:
+            self.conn = get_connection(db.db_path)
+        else:
+            self.conn = get_connection(db_path)
         ensure_schema(self.conn)
         self.adaptive_engine = adaptive_engine
         self.nonce_cache = NonceCache()
         self.dedupe_cache = DedupeCache()
         self.webhook = WebhookDispatcher(url=webhook_url, secret=webhook_secret)
         self._db_lock = threading.RLock()
+
+    def _run_write(self, fn, *, description: str = "collector_write"):
+        if self.db is not None:
+            return self.db.write(fn, description=description)
+        with self._db_lock:
+            result = fn(self.conn)
+            self.conn.commit()
+            return result
 
     def create_enroll_code(self, code: str | None = None, host_id: str | None = None, expires_in_seconds: int = 3600) -> str:
         """Gera código de uso único para enrolamento de agente (§12.2)."""
@@ -234,12 +254,13 @@ class Collector:
                      state = 'enrolled'""",
                 (target_host_id, hostname, os_name, agent_version, fingerprint, now_str, now_str, "{}"),
             )
-            # Salva chave do host
+            # Salva chave do host protegida em repouso (DPAPI/ACL) (§5, §16)
+            protected_key = protect_secret(host_key)
             self.conn.execute(
                 """INSERT INTO host_keys (host_id, key_secret, created_at)
                    VALUES (?, ?, ?)
                    ON CONFLICT(host_id) DO UPDATE SET key_secret = excluded.key_secret""",
-                (target_host_id, host_key, now_str),
+                (target_host_id, protected_key, now_str),
             )
             # Marca código como usado
             self.conn.execute(
@@ -258,7 +279,7 @@ class Collector:
         """Recupera a chave secreta do host para validação HMAC."""
         with self._db_lock:
             row = self.conn.execute("SELECT key_secret FROM host_keys WHERE host_id = ?", (host_id,)).fetchone()
-            return row["key_secret"] if row else None
+            return unprotect_secret(row["key_secret"]) if row else None
 
     def verify_request_auth(
         self,
@@ -326,8 +347,8 @@ class Collector:
         alarm_id = alarm_data.get("id") or f"ALM-{secrets.token_hex(6).upper()}"
         now_str = _iso(_now_utc())
 
-        with self._db_lock:
-            self.conn.execute(
+        def _insert_alarm(conn):
+            conn.execute(
                 """INSERT INTO alarms (
                     id, token_id, host_id, session_id, origin, severity, kind,
                     user_sid, user_name, process_name, process_id, access_mask,
@@ -359,11 +380,12 @@ class Collector:
             )
             # Se for adulteração ou exclusão de isca, atualiza estado da isca
             if alarm_data.get("token_id") and alarm_data.get("kind") in ("write", "delete", "tamper"):
-                self.conn.execute(
+                conn.execute(
                     "UPDATE tokens SET state = 'tampered' WHERE id = ?",
                     (alarm_data["token_id"],),
                 )
-            self.conn.commit()
+
+        self._run_write(_insert_alarm, description=f"record_alarm:{origin}")
 
         # Dispara webhook se configurado
         alarm_data["id"] = alarm_id
@@ -380,13 +402,13 @@ class Collector:
         state_json = json.dumps(data.get("audit_state") or data, ensure_ascii=False)
         agent_ver = data.get("agent_version")
 
-        with self._db_lock:
-            self.conn.execute(
+        def _save_hb(conn):
+            conn.execute(
                 """INSERT OR REPLACE INTO agent_heartbeats (host_id, sent_at, state_json)
                    VALUES (?, ?, ?)""",
                 (host_id, now_str, state_json),
             )
-            self.conn.execute(
+            conn.execute(
                 """UPDATE hosts SET
                      last_seen_at = ?,
                      state = 'enrolled',
@@ -395,7 +417,8 @@ class Collector:
                    WHERE id = ?""",
                 (now_str, state_json, agent_ver, host_id),
             )
-            self.conn.commit()
+
+        self._run_write(_save_hb, description="heartbeat")
 
         return 200, {"status": "ok", "host_id": host_id, "timestamp": now_str}
 
@@ -416,27 +439,45 @@ class Collector:
         for ev in events:
             token_id = ev.get("token_id")
             kind = ev.get("kind", "read")
+            raw_origin = ev.get("origin")
+            is_selftest = raw_origin == "selftest" or bool(ev.get("selftest"))
+            is_blind = raw_origin == "blind" or kind == "blind"
             proc = (ev.get("process_name") or "").lower()
             user = ev.get("user_name") or ""
             proc_id = ev.get("process_id", 0)
 
-            # Severidade conforme §12.3
-            if proc in DENYLIST_PROCESSES or user.upper() == "SYSTEM":
-                severity = "low"
-            elif kind in ("write", "delete", "tamper"):
+            # Origem e severidade conforme §10.9 e §12.3
+            if is_blind:
+                origin = "blind"
+                kind = "blind"
                 severity = "high"
-            elif kind == "read":
-                severity = "medium"
+                dedupe_key = f"blind:{host_id}:{ev.get('event_record') or ev.get('object_name') or 'audit'}"
+            elif is_selftest:
+                origin = "selftest"
+                severity = "low"
+                dedupe_key = f"{token_id}:{host_id}:{proc_id}:{kind}:selftest"
             else:
-                severity = "medium"
-
-            # Chave de deduplicação §12.3: token_id + host_id + process_id + kind + origin
-            dedupe_key = f"{token_id}:{host_id}:{proc_id}:{kind}:file"
+                origin = "file"
+                if (
+                    proc in DENYLIST_PROCESSES
+                    or user.upper() == "SYSTEM"
+                    or bool(ev.get("low_priority"))
+                    or bool(ev.get("denylist_match"))
+                ):
+                    severity = "low"
+                elif kind in ("write", "delete", "tamper"):
+                    severity = "high"
+                elif kind == "read":
+                    severity = "medium"
+                else:
+                    severity = "medium"
+                # Chave de deduplicação §12.3: token_id + host_id + process_id + kind + origin
+                dedupe_key = f"{token_id}:{host_id}:{proc_id}:{kind}:file"
 
             alm_data = {
                 "token_id": token_id,
                 "host_id": host_id,
-                "origin": "file",
+                "origin": origin,
                 "severity": severity,
                 "kind": kind,
                 "user_sid": ev.get("user_sid"),
@@ -461,8 +502,8 @@ class Collector:
                 if aid:
                     alarm_ids.append(aid)
 
-            # Aciona AdaptiveEngine para expansão lateral (§12.3)
-            if not was_dupe and self.adaptive_engine and kind in ("read", "tamper"):
+            # Aciona AdaptiveEngine para expansão lateral (§12.3), nunca para blind/selftest
+            if not was_dupe and origin == "file" and self.adaptive_engine and kind in ("read", "tamper"):
                 self.adaptive_engine.on_file_access(
                     host_id=host_id,
                     token_id=token_id,

@@ -11,9 +11,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from melliwire.adaptive import AdaptiveEngine
+from melliwire.api import validate_bind_address
 from melliwire.callback import CallbackServer, extract_token_and_path
 from melliwire.collector import Collector
-from melliwire.db import ensure_schema, get_connection
+from melliwire.db import Database, ensure_schema, get_connection
 from melliwire.web.mock_server import ConsoleDataProvider, create_handler
 
 logger = logging.getLogger("melliwire.server")
@@ -107,7 +108,7 @@ class MelliwireHandler(http.server.BaseHTTPRequestHandler):
             return
 
         # 3. Consola Visual / SPA e relatórios (/api/v1/* e /) (§14)
-        if self.console_handler_class and method in {"GET", "POST"}:
+        if self.console_handler_class and hasattr(self.console_handler_class, f"do_{method}"):
             # O pedido já foi lido. Instanciar o handler de novo releria o socket.
             handler = self.console_handler_class.__new__(self.console_handler_class)
             handler.request = self.request
@@ -186,6 +187,7 @@ def create_server(
     """Cria e configura instância unificada do ReusableThreadingServer (§4.4)."""
     conn = get_connection(db_path)
     ensure_schema(conn)
+    db = Database.from_connection(conn, db_path=db_path, enforce_foreign_keys=False)
 
     adaptive_engine = AdaptiveEngine(
         conn=conn,
@@ -194,6 +196,7 @@ def create_server(
     )
     collector = Collector(
         conn=conn,
+        db=db,
         webhook_url=webhook_url,
         webhook_secret=webhook_secret,
         adaptive_engine=adaptive_engine,
@@ -207,16 +210,24 @@ def create_server(
 
     server = ReusableThreadingServer((host, port), MelliwireHandler)
     server.conn = conn
+    server.db = db
     server.collector = collector
     server.callback_server = callback_server
     server.adaptive_engine = adaptive_engine
 
     if enable_console:
-        provider = ConsoleDataProvider(db_path=Path(db_path) if db_path else None, mock=mock)
+        provider = ConsoleDataProvider(
+            db_path=Path(db_path) if db_path else None,
+            mock=mock,
+            db=None if mock else db,
+        )
         session_token = secrets.token_urlsafe(32)
-        server.console_handler_class = create_handler(provider, session_token=session_token, port=port)
+        bound_port = server.server_address[1]
+        server.console_provider = provider
+        server.console_handler_class = create_handler(provider, session_token=session_token, port=bound_port)
         server.session_token = session_token
     else:
+        server.console_provider = None
         server.console_handler_class = None
         server.session_token = None
 
@@ -232,8 +243,7 @@ def create_server(
 
 def run_server(host: str = "127.0.0.1", port: int = 8787, db_path: str | Path | None = None, mock: bool = False) -> None:
     """Inicia o servidor e aguarda interrupção do operador (§15)."""
-    if host not in ("127.0.0.1", "::1", "localhost"):
-        raise ValueError("Recusado por politica: bind externo exige TLS e autenticacao explicita.")
+    validate_bind_address(host)
     server = create_server(host=host, port=port, db_path=db_path, mock=mock)
     print(f"[+] Servidor Melliwire ativo em http://{host}:{port}/")
     print("    - Rotas de Ingestao: /v1/enroll, /v1/heartbeat, /v1/ingest/*")
@@ -248,4 +258,6 @@ def run_server(host: str = "127.0.0.1", port: int = 8787, db_path: str | Path | 
         if server.blind_monitor:
             server.blind_monitor.stop()
         server.adaptive_engine.shutdown()
+        if getattr(server, "db", None) is not None:
+            server.db.close()
         server.server_close()
