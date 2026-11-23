@@ -325,6 +325,27 @@ code, pre {
     border: 1px solid var(--bg-border);
 }
 
+.status-blind {
+    background-color: color-mix(in srgb, var(--accent-orange) 14%, transparent);
+    color: var(--accent-orange);
+    border: 1px dashed var(--accent-orange);
+}
+
+.status-selftest {
+    background-color: color-mix(in srgb, var(--accent-purple) 14%, transparent);
+    color: var(--accent-purple);
+    border: 1px solid var(--accent-purple);
+}
+
+.path-truncate {
+    display: inline-block;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .tab-btn,
     .btn,

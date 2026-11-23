@@ -4,12 +4,44 @@ let severityFilter = 'all';
 
 // Proteção anti-XSS para textos que vêm da API
 function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
     return String(str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+// Extrai o token de sessão gerado pelo server.py na URL (?token=...)
+function getSessionToken() {
+    const urlParams = new URLSearchParams(window.location.search);
+    return urlParams.get('token') || '';
+}
+
+// Garante envio de credenciais e token em todas as chamadas GET/POST
+async function fetchSecure(url, options = {}) {
+    const token = getSessionToken();
+    const headers = { ...(options.headers || {}) };
+    if (token) {
+        headers['X-Session-Token'] = token;
+    }
+
+    const separator = url.includes('?') ? '&' : '?';
+    const finalUrl = token ? `${url}${separator}token=${encodeURIComponent(token)}` : url;
+
+    return fetch(finalUrl, {
+        credentials: 'same-origin',
+        ...options,
+        headers,
+    });
+}
+
+// Trunca caminhos longos do Windows (HarddiskVolume, UNC, 8.3) preservando tooltip completo
+function renderPath(path) {
+    if (!path || path === '-') return '-';
+    const safe = escapeHtml(path);
+    return `<code title="${safe}" style="display:inline-block; max-width:250px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom;">${safe}</code>`;
 }
 
 // Troca de abas
@@ -21,9 +53,12 @@ function openTab(tabName) {
     renderCurrentTab();
 }
 
-// Envio de ações (Aprovar / Ack) com segurança CSRF (same-origin)
+// Envio de ações (Aprovar / Ack) com sessão e proteção CSRF
 async function postAction(url) {
-    await fetch(url, { method: 'POST', credentials: 'same-origin' });
+    await fetchSecure(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+    });
     renderCurrentTab();
 }
 
@@ -35,8 +70,8 @@ async function renderCurrentTab() {
     try {
         if (currentTab === 'panorama') {
             const [panRes, anaRes] = await Promise.all([
-                fetch('/api/v1/panorama'),
-                fetch('/api/v1/analytics')
+                fetchSecure('/api/v1/panorama'),
+                fetchSecure('/api/v1/analytics')
             ]);
             if (!panRes.ok || !anaRes.ok) throw new Error('Falha na API');
             const pan = await panRes.json();
@@ -94,19 +129,18 @@ async function renderCurrentTab() {
                             <span><code>${escapeHtml(h.hostname)}</code></span>
                             <span>Heartbeat: ${escapeHtml(h.last_heartbeat)}</span>
                             <span>Auditoria: ${escapeHtml(h.audit)}</span>
-                            <span class="${h.status === 'online' ? 'status-online' : 'status-offline'}" style="padding:2px 8px; border-radius:4px; font-size:12px;">${escapeHtml(h.status).toUpperCase()}</span>
+                            <span class="${h.status === 'online' ? 'status-online' : h.status === 'blind' ? 'status-blind' : 'status-offline'}" style="padding:2px 8px; border-radius:4px; font-size:12px;">${escapeHtml(h.status).toUpperCase()}</span>
                         </div>
                     `).join('')}
                 </div>
             `;
 
-            // Aciona o desenho dos gráficos SVG nativos (se o charts.js estiver carregado)
             if (window.renderAllCharts) {
                 window.renderAllCharts(ana);
             }
 
         } else if (currentTab === 'mapa') {
-            const res = await fetch('/api/v1/heatmap');
+            const res = await fetchSecure('/api/v1/heatmap');
             if (!res.ok) throw new Error('Falha na API');
             const data = await res.json();
 
@@ -120,7 +154,7 @@ async function renderCurrentTab() {
                         return `
                             <div style="padding:12px; margin-bottom:8px; background:var(--bg-base); border-left:4px solid ${color}; border-radius:4px; display:flex; justify-content:space-between; align-items:center;">
                                 <div>
-                                    <code>${escapeHtml(node.path)}</code>
+                                    ${renderPath(node.path)}
                                     <div style="font-size:12px; color:var(--fg-muted); margin-top:4px;">${escapeHtml(node.note)}</div>
                                 </div>
                                 <div style="text-align:right; font-size:12px;">
@@ -134,7 +168,7 @@ async function renderCurrentTab() {
             `;
 
         } else if (currentTab === 'codigo') {
-            const res = await fetch('/api/v1/repo-map');
+            const res = await fetchSecure('/api/v1/repo-map');
             if (!res.ok) throw new Error('Falha na API');
             const data = await res.json();
             const form = document.getElementById('repo-map-form');
@@ -150,9 +184,8 @@ async function renderCurrentTab() {
                 document.getElementById('repo-map-form').addEventListener('submit', async (event) => {
                     event.preventDefault();
                     const input = document.getElementById('repo-map-path');
-                    await fetch('/api/v1/repo-map', {
+                    await fetchSecure('/api/v1/repo-map', {
                         method: 'POST',
-                        credentials: 'same-origin',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ path: input ? input.value : '' }),
                     });
@@ -163,8 +196,8 @@ async function renderCurrentTab() {
 
         } else if (currentTab === 'iscas') {
             const [tokRes, almRes] = await Promise.all([
-                fetch('/api/v1/tokens'),
-                fetch('/api/v1/alarms')
+                fetchSecure('/api/v1/tokens'),
+                fetchSecure('/api/v1/alarms')
             ]);
             if (!tokRes.ok || !almRes.ok) throw new Error('Falha na API');
             const tokData = await tokRes.json();
@@ -174,12 +207,12 @@ async function renderCurrentTab() {
                 : almData.alarms.filter(a => a.severity === severityFilter);
 
             area.innerHTML = `
-                ${tokData.drafts.length ? `
+                ${tokData.drafts && tokData.drafts.length ? `
                 <div class="card" style="border-color:var(--accent-yellow);">
                     <h3 style="color:var(--accent-yellow); margin-bottom:10px;">Propostas Estáticas Aguardando Aprovação (Draft)</h3>
                     ${tokData.drafts.map(d => `
                         <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0;">
-                            <div><code>${escapeHtml(d.path)}</code> (${escapeHtml(d.kind)}) — <span style="color:var(--fg-muted)">${escapeHtml(d.reason)}</span></div>
+                            <div>${renderPath(d.path)} (${escapeHtml(d.kind)}) — <span style="color:var(--fg-muted)">${escapeHtml(d.reason)}</span></div>
                             <button onclick="postAction('/api/v1/drafts/approve/${escapeHtml(d.id)}')" class="btn-approve">Aprovar Plantio</button>
                         </div>
                     `).join('')}
@@ -190,16 +223,16 @@ async function renderCurrentTab() {
                     <table style="width:100%; border-collapse:collapse; text-align:left;">
                         <thead><tr style="border-bottom:1px solid var(--bg-hover); color:var(--fg-muted);"><th>ID</th><th>Classe</th><th>Caminho</th><th>Origem</th><th>Estado</th><th>Expira em</th></tr></thead>
                         <tbody>
-                            ${tokData.tokens.map(t => `
+                            ${tokData.tokens ? tokData.tokens.map(t => `
                                 <tr style="border-bottom:1px solid var(--bg-hover);">
                                     <td style="padding:8px 0;"><code>${escapeHtml(t.id)}</code></td>
                                     <td>${escapeHtml(t.kind)}</td>
-                                    <td><code>${escapeHtml(t.path)}</code></td>
+                                    <td>${renderPath(t.path)}</td>
                                     <td>${escapeHtml(t.origin)}</td>
                                     <td style="color:${t.state === 'tampered' ? 'var(--accent-pink)' : 'var(--accent-green)'}">${escapeHtml(t.state)}</td>
                                     <td>${escapeHtml(t.expires_at || 'Permanente')}</td>
                                 </tr>
-                            `).join('')}
+                            `).join('') : ''}
                         </tbody>
                     </table>
                 </div>
@@ -216,36 +249,48 @@ async function renderCurrentTab() {
                         </div>
                     </div>
                     <table style="width:100%; border-collapse:collapse; text-align:left;">
-                        <thead><tr style="border-bottom:1px solid var(--bg-hover); color:var(--fg-muted);"><th>Data/Hora</th><th>Sev.</th><th>Tipo</th><th>Usuário / Processo</th><th>IP</th><th>Alvo</th><th>Ação</th></tr></thead>
+                        <thead><tr style="border-bottom:1px solid var(--bg-hover); color:var(--fg-muted);"><th>Data/Hora</th><th>Sev.</th><th>Origem / Tipo</th><th>Usuário / Processo</th><th>IP</th><th>Alvo</th><th>Ação</th></tr></thead>
                         <tbody>
-                            ${filteredAlarms.map(a => `
+                            ${filteredAlarms.map(a => {
+                                const isBlind = a.origin === 'blind';
+                                const isSelftest = a.origin === 'selftest';
+                                const originColor = isBlind ? 'var(--accent-pink)' : isSelftest ? 'var(--accent-purple)' : 'var(--fg-muted)';
+                                const user = escapeHtml(a.user_name || a.user || '-');
+                                const proc = escapeHtml(a.process_name || a.process || '-');
+                                const pid = a.process_id ? ` (${escapeHtml(a.process_id)})` : '';
+
+                                return `
                                 <tr style="border-bottom:1px solid var(--bg-hover);">
-                                    <td style="padding:8px 0;">${escapeHtml(a.occurred_at)}</td>
+                                    <td style="padding:8px 0;">${escapeHtml(a.occurred_at || a.time)}</td>
                                     <td style="color:${a.severity === 'high' ? 'var(--accent-pink)' : a.severity === 'medium' ? 'var(--accent-orange)' : 'var(--accent-blue)'}">${escapeHtml(a.severity).toUpperCase()}</td>
-                                    <td>${escapeHtml(a.kind)}</td>
-                                    <td>${escapeHtml(a.user_name || '-')} / ${escapeHtml(a.process_name || '-')} (${escapeHtml(a.process_id || '-')})</td>
-                                    <td>${escapeHtml(a.remote_addr || '-')}</td>
-                                    <td><code>${escapeHtml(a.object_name || '-')}</code></td>
+                                    <td>
+                                        <div style="color:${originColor}; font-weight:${isBlind || isSelftest ? 'bold' : 'normal'}">${escapeHtml(a.origin || 'file')}</div>
+                                        <div style="font-size:11px; color:var(--fg-muted)">${escapeHtml(a.kind || a.type)}</div>
+                                    </td>
+                                    <td>${user} / ${proc}${pid}</td>
+                                    <td>${escapeHtml(a.remote_addr || a.ip || '-')}</td>
+                                    <td>${renderPath(a.object_name || a.target || '-')}</td>
                                     <td>${a.state === 'acknowledged' ? '<span style="color:var(--fg-muted)">Reconhecido</span>' : `<button onclick="postAction('/api/v1/alarms/ack/${escapeHtml(a.id)}')" class="btn-ack">Ack</button>`}</td>
                                 </tr>
-                            `).join('')}
+                                `;
+                            }).join('')}
                         </tbody>
                     </table>
                 </div>
             `;
 
         } else if (currentTab === 'sessoes') {
-            const res = await fetch('/api/v1/sessions');
+            const res = await fetchSecure('/api/v1/sessions');
             if (!res.ok) throw new Error('Falha na API');
             const data = await res.json();
 
             area.innerHTML = data.sessions.map(s => {
-                const tierLabel = s.tier === 'tier2_llm' ? 'Tier 2 (LLM Stateful)' : 'Tier 1 (Cache / Scanner)';
+                const tierLabel = (s.tier || '').includes('tier2_llm') ? 'Tier 2 (LLM Stateful)' : 'Tier 1 (Cache / Scanner)';
                 return `
                     <div class="card">
                         <div style="display:flex; justify-content:space-between; margin-bottom:12px; border-bottom:1px solid var(--bg-hover); padding-bottom:8px;">
-                            <span><strong>Sessão:</strong> <code>${escapeHtml(s.id)}</code> — <span style="color:var(--accent-purple)">${escapeHtml(tierLabel)}</span></span>
-                            <span>IP Atacante: <code>${escapeHtml(s.remote_addr)}</code> | Início: ${escapeHtml(s.created_at)}</span>
+                            <span><strong>Sessão:</strong> <code>${escapeHtml(s.session_id || s.id)}</code> — <span style="color:var(--accent-purple)">${escapeHtml(tierLabel)}</span></span>
+                            <span>IP Atacante: <code>${escapeHtml(s.attacker_ip || s.remote_addr)}</code> | Início: ${escapeHtml(s.started_at || s.created_at)}</span>
                         </div>
                         ${s.turns.map((t, i) => `
                             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">

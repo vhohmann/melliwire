@@ -823,6 +823,18 @@ def _default_gpo_audit_detector() -> bool:
         pass
     return False
 
+def _decode_cmd_output(raw: bytes | str | None) -> str:
+    """Decodifica stdout/stderr de comandos Windows (UTF-8 com fallback para OEM/cp850)."""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    for enc in ("utf-8", "oem" if os.name == "nt" else "cp850"):
+        try:
+            return raw.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", errors="replace")                                                                
 
 class AuditPolicyManager:
     """Consulta, habilita e detecta drift de GPO na política File System (§10.2)."""
@@ -844,8 +856,8 @@ class AuditPolicyManager:
             f"/subcategory:{FILE_SYSTEM_AUDIT_GUID}",
             "/r",
         ]
-        proc = self._runner(cmd, capture_output=True, text=True, check=False)
-        raw = proc.stdout or ""
+        proc = self._runner(cmd, capture_output=True, check=False)
+        raw = _decode_cmd_output(proc.stdout)
         cleaned = raw.lstrip("\ufeff")
 
         guid_upper = FILE_SYSTEM_AUDIT_GUID.upper()
@@ -928,7 +940,7 @@ class AuditPolicyManager:
             "/success:enable",
             "/failure:enable",
         ]
-        proc = self._runner(cmd, capture_output=True, text=True, check=False)
+        proc = self._runner(cmd, capture_output=True, check=False)
         after = self.get_file_system_policy()
 
         gpo_managed = bool(after["gpo_managed"])
@@ -948,7 +960,7 @@ class AuditPolicyManager:
             logger.warning(warning)
             changed = False
         else:
-            err_detail = (proc.stderr or proc.stdout or "").strip()
+            err_detail = (_decode_cmd_output(proc.stderr) or _decode_cmd_output(proc.stdout)).strip()
             warning = (
                 f"Failed to modify machine-wide File System audit policy "
                 f"(exit={proc.returncode}): {err_detail}"
