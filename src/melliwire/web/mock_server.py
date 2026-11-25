@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import http.server
 import json
@@ -12,27 +13,169 @@ from http import cookies
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from honeywire.map_adapter import save_digest
+from honeywire.planner import PROMPT_VERSION, wants_create
+from honeywire.planter import new_id, plant, render, secret_hmac
+from honeywire.redact import SecretInDigest
 from honeywire.ui import EMPTY, map_view
 from melliwire.api import ConsoleDataService, create_console_handler, validate_bind_address
-from melliwire.db import Database
+from melliwire.db import Database, canonical_root
 from melliwire.reports.html_export import generate_html_report
 
 DEFAULT_PORT = 8787
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 _BAIT_KINDS = {"Config files": "configs", "Folders": "folders"}
+_CREATE_FILE = ".env.backup"
+_PLANT_HMAC = b"melliwire-secret-key"
+_ORIGIN = {"static": "static", "recon": "recon_triggered", "lateral": "lateral_triggered"}
+
+
+def _folder_path(line: str, stack: list[str]) -> str:
+    raw = line.replace("\\", "/")
+    indent = len(raw) - len(raw.lstrip(" "))
+    depth = indent // 2
+    name = raw.strip().strip("/")
+    if not name:
+        return ""
+    if depth > len(stack):
+        depth = len(stack)
+    del stack[depth:]
+    stack.append(name)
+    return "/".join(stack)
 
 
 def bait_places(view: dict) -> list[dict]:
-    places = []
+    raw = []
     for section in view.get("sections") or []:
         kind = _BAIT_KINDS.get(section.get("title"))
         if kind is None:
             continue
+        stack: list[str] = []
         for line in section.get("lines") or []:
             if not isinstance(line, str) or line == EMPTY:
                 continue
-            places.append({"score": section["score"], "kind": kind, "path": line})
+            path = _folder_path(line, stack) if kind == "folders" else line.replace("\\", "/").strip()
+            if path:
+                raw.append((section["score"], kind, path))
+    existing = {path for _score, _kind, path in raw}
+    places = []
+    seen = set()
+
+    def add(score, kind, path, create):
+        if not path or path in seen or (create and path in existing):
+            return
+        seen.add(path)
+        item = {"score": score, "kind": kind, "path": path, "create": create}
+        if create:
+            item["style"] = "env"
+        places.append(item)
+
+    for score, kind, path in raw:
+        add(score, kind, path, False)
+        if kind == "configs":
+            parent, _sep, _name = path.rpartition("/")
+            suggestion = f"{parent}/{_CREATE_FILE}" if parent else _CREATE_FILE
+        else:
+            suggestion = f"{path}/{_CREATE_FILE}"
+        add(score, kind, suggestion, True)
     return places
+
+
+def chosen_indexes(indexes) -> set[int] | None:
+    if not isinstance(indexes, list) or not indexes:
+        return None
+    chosen = set()
+    for value in indexes:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            continue
+        chosen.add(value)
+    return chosen or None
+
+
+def split_placements(items, indexes) -> tuple[list[dict], list[dict]] | None:
+    chosen = chosen_indexes(indexes)
+    if chosen is None or not isinstance(items, list):
+        return None
+    selected = []
+    rest = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict) or not wants_create(item):
+            continue
+        if index in chosen:
+            selected.append(item)
+        else:
+            rest.append(item)
+    if not selected:
+        return None
+    return selected, rest
+
+
+def _plant_item(item: dict) -> dict:
+    return {
+        "path": str(item.get("path") or "").replace("\\", "/"),
+        "style": item.get("style") or "env",
+        "kind": item.get("kind") or "local",
+        "trigger_reason": item.get("trigger_reason") or "static",
+        "host_id": item.get("host_id"),
+        "zone_id": item.get("zone_id"),
+        "suggested_name": item.get("suggested_name") or "",
+        "reason": item.get("reason") or "",
+    }
+
+
+def _token_row(item: dict, system_id: str, now: str, root: Path | None) -> dict:
+    planted = _plant_item(item)
+    token_id = new_id()
+    secret = secrets.token_urlsafe(32)
+    body = render(planted["style"], token_id, secret, planted["kind"])
+    path = planted["path"]
+    if root is not None:
+        path = str((root.resolve() / path).resolve())
+    return {
+        "id": token_id,
+        "system_id": system_id,
+        "host_id": planted["host_id"],
+        "zone_id": planted["zone_id"],
+        "origin": _ORIGIN.get(planted["trigger_reason"], "static"),
+        "kind": planted["kind"],
+        "path": path,
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "style": planted["style"],
+        "secret_hmac": secret_hmac(secret, _PLANT_HMAC),
+        "callback_host": None,
+        "state": "planted",
+        "planted_at": now,
+        "expires_at": None,
+    }
+
+
+def draft_view(row: dict) -> dict:
+    try:
+        items = json.loads(row.get("payload_json") or "[]")
+    except json.JSONDecodeError:
+        items = []
+    if not isinstance(items, list):
+        items = []
+    shown = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        shown.append(
+            {
+                "index": index,
+                "path": item.get("path") or "<proposta>",
+                "kind": item.get("kind") or item.get("style") or "decoy",
+                "style": item.get("style") or "",
+                "name": item.get("suggested_name") or "",
+                "reason": item.get("reason") or "",
+                "create": wants_create(item),
+            }
+        )
+    return {
+        "id": row["id"],
+        "reason": f"Origem: {row.get('source')} ({row.get('trigger_reason') or 'static'})",
+        "items": shown,
+    }
 
 
 def _utc_now() -> str:
@@ -88,7 +231,41 @@ def _build_mock_store() -> dict:
                 "source": "model",
                 "trigger_reason": "static",
                 "payload_json": json.dumps(
-                    [{"path": "deploy/k8s/secrets.dev.yaml", "kind": "decoy", "style": "k8s"}]
+                    [
+                        {
+                            "path": "deploy/k8s/secrets.dev.yaml",
+                            "kind": "decoy",
+                            "style": "k8s",
+                            "suggested_name": "secrets.dev.yaml",
+                            "reason": "values local ao lado do deploy",
+                            "create": True,
+                        },
+                        {
+                            "path": "config/payments.local.json",
+                            "kind": "decoy",
+                            "style": "config",
+                            "suggested_name": "payments.local.json",
+                            "reason": "config local nova",
+                            "create": True,
+                        },
+                        {
+                            "path": ".env.backup",
+                            "kind": "local",
+                            "style": "env",
+                            "suggested_name": ".env.backup",
+                            "reason": "backup de ambiente que ainda não existe",
+                            "create": True,
+                        },
+                        {
+                            "path": "README.md",
+                            "kind": "decoy",
+                            "style": "doc",
+                            "suggested_name": "README.md",
+                            "reason": "arquivo que já está no repositório",
+                            "create": False,
+                        },
+                    ],
+                    ensure_ascii=False,
                 ),
                 "state": "draft",
                 "created_at": _utc_now(),
@@ -285,6 +462,7 @@ class ConsoleDataProvider:
         self._repo_mapping = False
         self._repo_status = "Choose a folder."
         self._repo_view = map_view({})
+        self._repo_system_id: str | None = None
 
     def close(self) -> None:
         if self._owns_db and self._db is not None:
@@ -437,9 +615,63 @@ class ConsoleDataProvider:
         with self._repo_lock:
             return {"status": self._repo_status, **self._repo_view}
 
+    def _approved_paths(self) -> set[str]:
+        if self.mock:
+            rows = [p for p in self._mock_store["proposals"] if p.get("state") == "approved"]
+        elif self._db is not None:
+            rows = self._db.query_all("SELECT payload_json FROM proposals WHERE state = 'approved'")
+        else:
+            with self._connect() as conn:
+                rows = [
+                    dict(r)
+                    for r in conn.execute("SELECT payload_json FROM proposals WHERE state = 'approved'")
+                ]
+        paths = set()
+        for row in rows:
+            try:
+                items = json.loads(row.get("payload_json") or "[]")
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, dict) and isinstance(item.get("path"), str):
+                    paths.add(item["path"])
+        return paths
+
     def get_bait_spots(self) -> dict:
         view = self.get_repo_map()
-        return {"status": view.get("status") or "Choose a folder.", "places": bait_places(view)}
+        used = self._approved_paths()
+        places = [
+            place
+            for place in bait_places(view)
+            if not (place.get("create") and place["path"] in used)
+        ]
+        return {"status": view.get("status") or "Choose a folder.", "places": places}
+
+    def _persist_repo_digest(self, path: str, payload: dict) -> str | None:
+        if self.mock or self._db is None:
+            return None
+        try:
+            target = canonical_root(path)
+        except OSError:
+            return None
+        system_id = None
+        for row in self._db.query_all("SELECT id, root FROM systems"):
+            try:
+                if canonical_root(row["root"]) == target:
+                    system_id = row["id"]
+                    break
+            except OSError:
+                continue
+        if not system_id:
+            return None
+        now = _utc_now()
+        self._db.write(
+            lambda conn: save_digest(conn, system_id, payload, created_at=now),
+            description="save_digest",
+        )
+        return system_id
 
     def start_repo_map(self, path: str) -> dict:
         path = path.strip() if isinstance(path, str) else ""
@@ -458,14 +690,20 @@ class ConsoleDataProvider:
 
             try:
                 payload = map_folder(path)
-            except MapError as exc:
+                system_id = self._persist_repo_digest(path, payload)
+            except (MapError, SecretInDigest) as exc:
                 with self._repo_lock:
-                    self._repo_status = str(exc)
+                    self._repo_status = (
+                        "O mapa tinha um segredo e foi descartado."
+                        if isinstance(exc, SecretInDigest)
+                        else str(exc)
+                    )
                     self._repo_mapping = False
                 return
             view = map_view(payload)
             with self._repo_lock:
                 self._repo_view = view
+                self._repo_system_id = system_id
                 self._repo_status = "Map ready."
                 self._repo_mapping = False
 
@@ -478,21 +716,7 @@ class ConsoleDataProvider:
         tokens = self._mock_store["tokens"]
         drafts = [p for p in self._mock_store["proposals"] if p["state"] == "draft"]
 
-        formatted_drafts = []
-        for d in drafts:
-            try:
-                items = json.loads(d.get("payload_json", "[]"))
-                first = items[0] if items else {}
-            except json.JSONDecodeError:
-                first = {}
-            formatted_drafts.append({
-                "id": d["id"],
-                "path": first.get("path", "<proposta>"),
-                "kind": first.get("kind", "decoy"),
-                "reason": f"Origem: {d.get('source')} ({d.get('trigger_reason') or 'static'})",
-            })
-
-        return {"tokens": tokens, "drafts": formatted_drafts}
+        return {"tokens": tokens, "drafts": [draft_view(d) for d in drafts]}
 
     def get_alarms(self, **filters) -> dict:
         if not self.mock and self._service is not None:
@@ -525,15 +749,256 @@ class ConsoleDataProvider:
             })
         return {"sessions": parsed}
 
-    def approve_proposal(self, proposal_id: str, actor: str = "local\\console") -> bool:
-        if not self.mock and self._service is not None:
-            return self._service.approve_proposal(proposal_id, actor=actor)
-        for p in self._mock_store["proposals"]:
-            if p["id"] == proposal_id and p["state"] == "draft":
+    def _system_root(self, system_id: str | None, conn) -> Path | None:
+        if conn is None or not system_id:
+            return None
+        row = conn.execute("SELECT root FROM systems WHERE id = ?", (system_id,)).fetchone()
+        if row is None or not row["root"]:
+            return None
+        root = Path(row["root"])
+        return root if root.is_dir() else None
+
+    def _write_token(self, token: dict, conn) -> None:
+        if self.mock or conn is None:
+            self._mock_store["tokens"].append(token)
+            return
+        conn.execute(
+            """INSERT INTO tokens (
+                id, system_id, host_id, zone_id, origin, kind, path, sha256, style,
+                secret_hmac, callback_host, state, planted_at, expires_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                token["id"],
+                token["system_id"],
+                token["host_id"],
+                token["zone_id"],
+                token["origin"],
+                token["kind"],
+                token["path"],
+                token["sha256"],
+                token["style"],
+                token["secret_hmac"],
+                token["callback_host"],
+                token["state"],
+                token["planted_at"],
+                token["expires_at"],
+            ),
+        )
+
+    def _record_plants(self, items, system_id: str | None, conn, now: str) -> None:
+        root = self._system_root(system_id, conn)
+        for item in items:
+            if not isinstance(item, dict) or not wants_create(item):
+                continue
+            planted = _plant_item(item)
+            if conn is not None and root is not None:
+                target = str((root.resolve() / planted["path"]).resolve())
+                try:
+                    plant(
+                        conn,
+                        system_id=system_id,
+                        root=root,
+                        item=planted,
+                        approved=True,
+                        hmac_key=_PLANT_HMAC,
+                    )
+                    continue
+                except Exception:
+                    row = conn.execute(
+                        "SELECT id FROM tokens WHERE system_id = ? AND path = ?",
+                        (system_id, target),
+                    ).fetchone()
+                    if row is not None:
+                        continue
+            try:
+                self._write_token(_token_row(item, system_id or "", now, root), conn)
+            except sqlite3.IntegrityError:
+                continue
+
+    def approve_proposal(self, proposal_id: str, indexes=None, actor: str = "local\\console") -> str:
+        now = _utc_now()
+        if self.mock:
+            for p in self._mock_store["proposals"]:
+                if p["id"] != proposal_id or p["state"] != "draft":
+                    continue
+                try:
+                    items = json.loads(p.get("payload_json") or "[]")
+                except json.JSONDecodeError:
+                    items = []
+                parts = split_placements(items, indexes)
+                if parts is None:
+                    return "empty"
+                selected, rest = parts
+                p["payload_json"] = json.dumps(selected, ensure_ascii=False)
                 p["state"] = "approved"
+                if rest:
+                    self._mock_store["proposals"].append(
+                        {
+                            "id": str(uuid.uuid4()),
+                            "system_id": p.get("system_id"),
+                            "source": p.get("source"),
+                            "trigger_reason": p.get("trigger_reason"),
+                            "payload_json": json.dumps(rest, ensure_ascii=False),
+                            "state": "draft",
+                            "created_at": now,
+                        }
+                    )
+                self._record_plants(selected, p.get("system_id"), None, now)
                 self.log_audit(actor, "approve", proposal_id, "Aprovado via Consola Local")
-                return True
-        return False
+                return "ok"
+            return "missing"
+
+        def _op(conn: sqlite3.Connection) -> str:
+            row = conn.execute(
+                "SELECT * FROM proposals WHERE id = ? AND state = 'draft'",
+                (proposal_id,),
+            ).fetchone()
+            if row is None:
+                return "missing"
+            try:
+                items = json.loads(row["payload_json"] or "[]")
+            except json.JSONDecodeError:
+                items = []
+            parts = split_placements(items, indexes)
+            if parts is None:
+                return "empty"
+            selected, rest = parts
+            cur = conn.execute(
+                """UPDATE proposals
+                   SET payload_json = ?, state = 'approved', decided_by = ?, decided_at = ?
+                   WHERE id = ? AND state = 'draft'""",
+                (json.dumps(selected, ensure_ascii=False), actor, now, proposal_id),
+            )
+            if cur.rowcount == 0:
+                return "missing"
+            if rest:
+                conn.execute(
+                    """INSERT INTO proposals (
+                        id, system_id, digest_id, zone_id, source, trigger_reason, model_name,
+                        prompt_version, payload_json, raw_response, state, created_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        str(uuid.uuid4()),
+                        row["system_id"],
+                        row["digest_id"],
+                        row["zone_id"],
+                        row["source"],
+                        row["trigger_reason"],
+                        row["model_name"],
+                        row["prompt_version"],
+                        json.dumps(rest, ensure_ascii=False),
+                        None,
+                        "draft",
+                        now,
+                    ),
+                )
+            self._record_plants(selected, row["system_id"], conn, now)
+            return "ok"
+
+        if self._db is not None:
+            result = self._db.write(_op, description="approve_proposal")
+        else:
+            with self._connect() as conn:
+                result = _op(conn)
+        if result == "ok":
+            self.log_audit(actor, "approve", proposal_id, "Aprovado via Consola Local")
+        return result
+
+    def apply_create_places(self, paths, actor: str = "local\\console") -> str:
+        if not isinstance(paths, list) or not paths:
+            return "empty"
+        allowed = {
+            place["path"]: place
+            for place in self.get_bait_spots()["places"]
+            if wants_create(place)
+        }
+        chosen = []
+        seen = set()
+        for path in paths:
+            if not isinstance(path, str):
+                continue
+            path = path.strip()
+            place = allowed.get(path)
+            if place is None or path in seen:
+                continue
+            seen.add(path)
+            chosen.append(
+                {
+                    "path": path,
+                    "style": place.get("style") or "env",
+                    "suggested_name": path.rsplit("/", 1)[-1],
+                    "reason": "criar arquivo aqui",
+                    "create": True,
+                    "kind": "local",
+                }
+            )
+        if not chosen:
+            return "empty"
+        proposal_id = str(uuid.uuid4())
+        payload = json.dumps(chosen, ensure_ascii=False)
+        now = _utc_now()
+        if self.mock:
+            self._mock_store["proposals"].append(
+                {
+                    "id": proposal_id,
+                    "system_id": "sys-01",
+                    "source": "map",
+                    "trigger_reason": "static",
+                    "payload_json": payload,
+                    "state": "approved",
+                    "created_at": now,
+                }
+            )
+            self._record_plants(chosen, "sys-01", None, now)
+            self.log_audit(actor, "approve", proposal_id, "Lugares para criar arquivo")
+            return "ok"
+
+        def _op(conn: sqlite3.Connection) -> str:
+            system = None
+            with self._repo_lock:
+                preferred = self._repo_system_id
+            if preferred:
+                system = conn.execute("SELECT id FROM systems WHERE id = ?", (preferred,)).fetchone()
+            if system is None:
+                system = conn.execute("SELECT id FROM systems LIMIT 1").fetchone()
+            if system is None:
+                return "empty"
+            try:
+                conn.execute(
+                    """INSERT INTO proposals (
+                        id, system_id, digest_id, zone_id, source, trigger_reason, model_name,
+                        prompt_version, payload_json, raw_response, state, decided_by, decided_at, created_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        proposal_id,
+                        system["id"],
+                        None,
+                        None,
+                        "map",
+                        "static",
+                        None,
+                        PROMPT_VERSION,
+                        payload,
+                        None,
+                        "approved",
+                        actor,
+                        now,
+                        now,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                return "empty"
+            self._record_plants(chosen, system["id"], conn, now)
+            return "ok"
+
+        if self._db is not None:
+            result = self._db.write(_op, description="apply_create_places")
+        else:
+            with self._connect() as conn:
+                result = _op(conn)
+        if result == "ok":
+            self.log_audit(actor, "approve", proposal_id, "Lugares para criar arquivo")
+        return result
 
     def reject_proposal(self, proposal_id: str, actor: str = "local\\console") -> bool:
         if not self.mock and self._service is not None:
@@ -597,6 +1062,10 @@ class ReusableThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPSe
 
 def create_handler(provider: ConsoleDataProvider, session_token: str, port: int | None = None):
     if not provider.mock and provider._service is not None:
+        def _apply_places(body):
+            res = provider.apply_create_places(body.get("paths") if isinstance(body, dict) else None)
+            return (200 if res == "ok" else 400, {"ok": res == "ok"})
+
         return create_console_handler(
             provider._service,
             session_token=session_token,
@@ -611,7 +1080,9 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int 
                     200,
                     provider.start_repo_map(body.get("path", "") if isinstance(body, dict) and isinstance(body.get("path"), str) else ""),
                 ),
+                "/api/v1/bait-spots/apply": _apply_places,
             },
+            approve_proposal_fn=provider.approve_proposal,
         )
 
     class ConsoleRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -652,6 +1123,18 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int 
                 return origin in allowed
             referer = self.headers.get("Referer", "")
             return any(referer.startswith(o) for o in allowed)
+
+        def _read_json(self) -> dict:
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length) if length else b""
+            try:
+                body = json.loads(raw.decode() or "{}")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return {}
+            return body if isinstance(body, dict) else {}
 
         def _send_json(self, status: int, payload: dict):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -767,8 +1250,12 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int 
                 self._send_json(200, provider.start_repo_map(folder if isinstance(folder, str) else ""))
             elif path.startswith("/api/v1/drafts/approve/"):
                 prop_id = path.split("/")[-1]
-                ok = provider.approve_proposal(prop_id)
-                self._send_json(200 if ok else 404, {"ok": ok})
+                result = provider.approve_proposal(prop_id, self._read_json().get("indexes"))
+                status = {"ok": 200, "empty": 400, "missing": 404}[result]
+                self._send_json(status, {"ok": result == "ok"})
+            elif path == "/api/v1/bait-spots/apply":
+                result = provider.apply_create_places(self._read_json().get("paths"))
+                self._send_json(200 if result == "ok" else 400, {"ok": result == "ok"})
             elif path.startswith("/api/v1/alarms/ack/"):
                 alm_id = path.split("/")[-1]
                 ok = provider.ack_alarm(alm_id)

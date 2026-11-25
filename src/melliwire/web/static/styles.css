@@ -283,6 +283,11 @@ p {
     opacity: 0.85;
 }
 
+.btn-approve:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
 .btn-ack {
     background: var(--bg-hover);
     color: var(--fg-main);
@@ -300,8 +305,11 @@ p {
     font-family: var(--font-mono);
     font-size: 12px;
     line-height: 16px;
-    padding: 4px 8px;
-    border-radius: 4px;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+    color: var(--fg-muted);
 }
 
 .status-online {

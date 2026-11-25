@@ -1,6 +1,19 @@
 let currentTab = 'panorama';
 let shownTab = null;
 let severityFilter = 'all';
+let iscasFlight = false;
+let iscasAgain = false;
+let iscasSubmit = false;
+let iscasEpoch = 0;
+
+function iscasChecked() {
+    const area = document.getElementById('content-area');
+    return !!(area && area.querySelector('[data-isca-form] input[type="checkbox"]:checked'));
+}
+
+function iscasHold() {
+    return iscasSubmit || iscasChecked();
+}
 
 // Proteção anti-XSS para textos que vêm da API
 function escapeHtml(str) {
@@ -63,9 +76,31 @@ async function postAction(url) {
 }
 
 // Renderiza a aba atual
-async function renderCurrentTab() {
+async function renderCurrentTab(options) {
+    const force = !!(options && options.force);
+    const iscas = currentTab === 'iscas';
+    if (iscas) {
+        if (iscasFlight) {
+            if (force) iscasAgain = true;
+            return;
+        }
+        if (!force && iscasHold()) return;
+        iscasFlight = true;
+    }
+    const epoch = iscasEpoch;
     const area = document.getElementById('content-area');
     const badge = document.getElementById('status-badge');
+    let bump = null;
+    if (iscas && area) {
+        bump = (event) => {
+            const target = event.target;
+            if (!target || !target.matches) return;
+            if (event.type === 'change' && target.matches('[data-isca-form] input[type="checkbox"]')) iscasEpoch += 1;
+            if (event.type === 'submit' && target.matches('[data-isca-form]')) iscasEpoch += 1;
+        };
+        area.addEventListener('change', bump, true);
+        area.addEventListener('submit', bump, true);
+    }
 
     try {
         if (currentTab === 'panorama') {
@@ -195,28 +230,28 @@ async function renderCurrentTab() {
             paintRepoMap(data);
 
         } else if (currentTab === 'iscas') {
-            const [tokRes, almRes] = await Promise.all([
+            const [tokRes, almRes, spotRes] = await Promise.all([
                 fetchSecure('/api/v1/tokens'),
-                fetchSecure('/api/v1/alarms')
+                fetchSecure('/api/v1/alarms'),
+                fetchSecure('/api/v1/bait-spots')
             ]);
-            if (!tokRes.ok || !almRes.ok) throw new Error('Falha na API');
+            if (!tokRes.ok || !almRes.ok || !spotRes.ok) throw new Error('Falha na API');
             const tokData = await tokRes.json();
             const almData = await almRes.json();
+            const spotData = await spotRes.json();
             const filteredAlarms = severityFilter === 'all'
                 ? almData.alarms
                 : almData.alarms.filter(a => a.severity === severityFilter);
+            const places = Array.isArray(spotData.places) ? spotData.places : [];
+            if (currentTab !== 'iscas' || iscasEpoch !== epoch) return;
 
             area.innerHTML = `
-                ${tokData.drafts && tokData.drafts.length ? `
                 <div class="card" style="border-color:var(--accent-yellow);">
                     <h3 style="color:var(--accent-yellow); margin-bottom:10px;">Propostas Estáticas Aguardando Aprovação (Draft)</h3>
-                    ${tokData.drafts.map(d => `
-                        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0;">
-                            <div>${renderPath(d.path)} (${escapeHtml(d.kind)}) — <span style="color:var(--fg-muted)">${escapeHtml(d.reason)}</span></div>
-                            <button onclick="postAction('/api/v1/drafts/approve/${escapeHtml(d.id)}')" class="btn-approve">Aprovar Plantio</button>
-                        </div>
-                    `).join('')}
-                </div>` : ''}
+                    <p style="color:var(--fg-muted); margin-bottom:8px;">Marque as iscas que devem ser plantadas. Sem seleção, nada é aprovado.</p>
+                    ${tokData.drafts.length ? tokData.drafts.map(draftCard).join('') : '<p>Nenhuma sugestão de isca.</p>'}
+                </div>
+                ${placesCard(places)}
 
                 <div class="card">
                     <h3 style="margin-bottom:12px">Inventário de Iscas Ativas & TTL</h3>
@@ -278,6 +313,7 @@ async function renderCurrentTab() {
                     </table>
                 </div>
             `;
+            bindIscaForms(area);
 
         } else if (currentTab === 'sessoes') {
             const res = await fetchSecure('/api/v1/sessions');
@@ -315,12 +351,119 @@ async function renderCurrentTab() {
     } catch (err) {
         badge.className = 'status-offline';
         badge.textContent = 'Servidor: Offline';
+    } finally {
+        if (bump && area) {
+            area.removeEventListener('change', bump, true);
+            area.removeEventListener('submit', bump, true);
+        }
+        if (iscas) {
+            iscasFlight = false;
+            if (iscasAgain && currentTab === 'iscas') {
+                iscasAgain = false;
+                renderCurrentTab({force: true});
+            } else {
+                iscasAgain = false;
+            }
+        }
     }
 }
 
 // Polling a cada 3 segundos, conforme a arquitetura
-setInterval(renderCurrentTab, 3000);
+setInterval(() => {
+    if (currentTab === 'iscas' && (iscasHold() || iscasFlight)) return;
+    renderCurrentTab();
+}, 3000);
 renderCurrentTab();
+
+function iscaLabel(item) {
+    if (item.create) return 'Criar arquivo aqui';
+    if (item.kind === 'folders') return 'Pasta existente';
+    return 'Arquivo existente';
+}
+
+function iscaLine(item, showKind) {
+    const kind = showKind && item.kind ? ` (${escapeHtml(item.kind)})` : '';
+    const detail = item.reason ? ` — <span style="color:var(--fg-muted)">${escapeHtml(item.reason)}</span>` : '';
+    const text = `<span><code>${escapeHtml(item.path)}</code>${kind} — ${escapeHtml(iscaLabel(item))}${detail}</span>`;
+    if (!item.create) {
+        return `<div style="display:flex; gap:12px; align-items:center; padding:8px 0;">${text}</div>`;
+    }
+    const id = `isca-${showKind ? 'd' : 'p'}-${escapeHtml(item.index ?? item.path)}`;
+    return `<div style="display:flex; gap:12px; align-items:center; padding:8px 0;">
+        <input id="${id}" type="checkbox" data-index="${escapeHtml(item.index ?? '')}" data-path="${escapeHtml(item.path)}" aria-label="${escapeHtml(item.path)}">
+        <label for="${id}">${text}</label>
+    </div>`;
+}
+
+function draftCard(draft) {
+    const items = Array.isArray(draft.items) ? draft.items : [];
+    const button = items.some(item => item.create)
+        ? '<button type="submit" class="btn-approve" disabled>Aprovar Plantio</button>'
+        : '';
+    return `<form data-isca-form="draft" data-id="${escapeHtml(draft.id)}" style="padding:8px 0; border-top:1px solid var(--bg-hover);">
+        <div style="color:var(--fg-muted); margin-bottom:4px;">${escapeHtml(draft.reason || '')}</div>
+        ${items.map(item => iscaLine(item, true)).join('')}
+        ${button}
+    </form>`;
+}
+
+function placesCard(places) {
+    const lines = places.length
+        ? places.map(item => iscaLine(item, false)).join('')
+        : '<p>Mapeie uma pasta para ver onde criar um arquivo novo.</p>';
+    const button = places.some(item => item.create)
+        ? '<button type="submit" class="btn-approve" disabled>Aprovar Plantio</button>'
+        : '';
+    return `<div class="card">
+        <h3 style="margin-bottom:8px">Lugares para criar arquivo</h3>
+        <p style="color:var(--fg-muted); margin-bottom:8px;">Arquivo ou pasta que já existe fica de referência. Marque onde criar o arquivo novo.</p>
+        <form data-isca-form="places">
+            ${lines}
+            ${button}
+        </form>
+    </div>`;
+}
+
+function bindIscaForms(area) {
+    area.querySelectorAll('[data-isca-form]').forEach(form => {
+        const button = form.querySelector('button');
+        const sync = () => {
+            if (button) button.disabled = !form.querySelector('input[type="checkbox"]:checked');
+        };
+        form.addEventListener('change', sync);
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const boxes = [...form.querySelectorAll('input[type="checkbox"]:checked')];
+            if (!boxes.length) return;
+            iscasEpoch += 1;
+            iscasSubmit = true;
+            if (button) button.disabled = true;
+            const draft = form.dataset.iscaForm === 'draft';
+            const url = draft
+                ? `/api/v1/drafts/approve/${encodeURIComponent(form.dataset.id)}`
+                : '/api/v1/bait-spots/apply';
+            const body = draft
+                ? {indexes: boxes.map(box => Number(box.dataset.index))}
+                : {paths: boxes.map(box => box.dataset.path)};
+            try {
+                const res = await fetchSecure(url, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(body),
+                });
+                if (!res.ok) {
+                    sync();
+                    return;
+                }
+                if (iscasFlight) iscasAgain = true;
+                else await renderCurrentTab({force: true});
+            } finally {
+                iscasSubmit = false;
+            }
+        });
+        sync();
+    });
+}
 
 function paintRepoMap(data) {
     const status = document.getElementById('repo-map-status');

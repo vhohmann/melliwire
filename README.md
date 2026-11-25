@@ -70,6 +70,14 @@ Um único cliente: `POST {base}/chat/completions`. Configuração: `MODEL_BASE_U
 
 - A janela já sobe esse servidor local. O plantio pela janela ainda não pede sugestão ao modelo.
 - Sem a janela, o mesmo cliente usa `MODEL_BASE_URL` ou `http://127.0.0.1:11434/v1`. Não há segundo planejador.
+- O padrão continua o Qwen 2.5 0.5B. Para o Qwen 3.5 9B ou o Qwen 3.5 27B:
+
+```
+python -m honeywire install 9b
+python -m honeywire install 27b
+```
+
+`python -m honeywire install 9b --dry-run` mostra o arquivo sem baixar. Se o GGUF já está em `%LOCALAPPDATA%\honeywire\models`, o comando avisa e não baixa de novo. Na janela, o menu Model escolhe o modelo e Install sobe esse arquivo. A sugestão seguinte usa o modelo escolhido.
 
 O modelo devolve JSON: caminho relativo novo, tipo (`env`, `config`, `doc`, `ci`, `k8s`, `home`), nome camuflado no estilo do repositório, e uma frase de porquê. Ou, no caso do callback, devolve os códigos e o corpo da resposta HTTP falsa. O valor do token nunca vem do modelo. Sem API, um gerador por regra propõe nomes genéricos (`.env.backup`) para o mapa não ficar parado.
 

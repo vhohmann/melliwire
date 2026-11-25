@@ -11,9 +11,28 @@ class MapError(Exception):
     pass
 
 
+USAGE = (
+    "Uso: python -m honeywire CAMINHO\n"
+    "     python -m honeywire install 9b|27b [--dry-run]\n"
+)
+_INSTALL_KEYS = ("9b", "27b")
+
+
 def route(argv) -> str:
     if len(argv) == 0:
         return "window"
+    if argv[0] in {"-h", "--help"}:
+        return "usage"
+    if argv[0] == "install":
+        if len(argv) == 1 and Path(argv[0]).is_dir():
+            return "map"
+        if len(argv) >= 2 and argv[1] in {"-h", "--help"}:
+            return "usage"
+        if len(argv) == 2 and argv[1] in _INSTALL_KEYS:
+            return "install"
+        if len(argv) == 3 and argv[1] in _INSTALL_KEYS and argv[2] == "--dry-run":
+            return "install"
+        return "usage"
     if len(argv) == 1:
         return "map"
     return "usage"
@@ -56,8 +75,17 @@ def main(argv=None, runner=None) -> int:
 
         open_window()
         return 0
+    if kind == "install":
+        from honeywire.setup_tools import SetupError, install_model
+
+        try:
+            print(install_model(argv[1], dry_run=len(argv) == 3))
+        except SetupError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
     if kind != "map":
-        print("Uso: python -m honeywire CAMINHO", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 1
     try:
         payload = map_folder(argv[0], runner=runner)

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from honeywire.planner import propose
+from honeywire.planner import propose, wants_create
 from honeywire.planter import plant
 from melliwire.collector import _iso, _now_utc, _parse_timestamp
 from melliwire.db import ensure_schema, get_connection
@@ -182,6 +182,8 @@ class AdaptiveEngine:
                 placements = []
 
             for item in placements:
+                if isinstance(item, dict) and not wants_create(item):
+                    continue
                 rel = item.get("path", "").replace("\\", "/").lstrip("/")
                 if not rel.startswith(zone_prefix + "/"):
                     rel = f"{zone_prefix}/{Path(rel).name}"

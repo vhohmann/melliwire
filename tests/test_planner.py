@@ -2,7 +2,7 @@ import json
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from honeywire.planner import propose
+from honeywire.planner import SYSTEM, parse_placements, propose
 from honeywire.store import connect
 
 from test_digest import CREATED, enroll
@@ -33,6 +33,21 @@ def _serve(reply):
     return server
 
 
+def test_parse_many_iscas_and_create_places():
+    text = json.dumps({
+        "placements": [
+            {"path": "a/.env.backup", "style": "env", "suggested_name": ".env.backup", "reason": "novo", "create": True},
+            {"path": "README.md", "style": "doc", "suggested_name": "README.md", "reason": "já existe", "create": False},
+            {"path": "docs/note.md", "style": "doc", "suggested_name": "note.md", "reason": "sem flag"},
+        ]
+    })
+    parsed = parse_placements(text)
+    assert [item["path"] for item in parsed] == ["a/.env.backup", "README.md", "docs/note.md"]
+    assert [item["create"] for item in parsed] == [True, False, True]
+    assert "várias sugestões" in SYSTEM
+    assert "criar um arquivo novo" in SYSTEM
+
+
 def test_code_fence_is_a_model_proposal(tmp_path):
     fence = '```json\n{"placements":[{"path":"docs/a.md","style":"doc","suggested_name":"a","reason":"because","id":"nope"}]}\n```'
     server = _serve(fence)
@@ -60,7 +75,7 @@ def test_code_fence_is_a_model_proposal(tmp_path):
         assert "tools" not in body
         assert body["temperature"] == 0
         saved = json.loads(row["payload_json"])
-        assert saved == [{"path": "docs/a.md", "style": "doc", "suggested_name": "a", "reason": "because"}]
+        assert saved == [{"path": "docs/a.md", "style": "doc", "suggested_name": "a", "reason": "because", "create": True}]
         assert "nope" not in row["payload_json"]
     finally:
         server.shutdown()
@@ -113,6 +128,8 @@ def test_invalid_json_and_offline_and_budget_use_rules(tmp_path):
         assert sources[budget_id] == "rules"
         payload = json.loads(conn.execute("SELECT payload_json FROM proposals WHERE id = ?", (invalid_id,)).fetchone()[0])
         assert payload[0]["path"] == "local/.env.backup"
+        assert payload[0]["create"] is True
+        assert len(payload) == 3
         assert len(server.bodies) == 2
         assert uuid.UUID(invalid_id)
         assert CREATED

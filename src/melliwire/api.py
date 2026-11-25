@@ -1241,6 +1241,8 @@ class ConsoleDataService:
             prop_params,
         )
 
+        from honeywire.planner import wants_create
+
         drafts: list[dict[str, Any]] = []
         for d in raw_drafts:
             try:
@@ -1253,7 +1255,19 @@ class ConsoleDataService:
                 items = parsed
             else:
                 items = []
-            first = items[0] if items and isinstance(items[0], dict) else {}
+            shown_items = []
+            for idx, item in enumerate(items):
+                if not isinstance(item, dict):
+                    continue
+                shown_items.append({
+                    **item,
+                    "index": idx,
+                    "path": item.get("path") or "<proposta>",
+                    "kind": item.get("kind") or item.get("style") or "decoy",
+                    "reason": item.get("reason") or "",
+                    "create": wants_create(item),
+                })
+            first = shown_items[0] if shown_items else {}
             reason = (
                 first.get("reason")
                 or f"Origem: {d.get('source')} ({d.get('trigger_reason') or 'static'})"
@@ -1266,7 +1280,7 @@ class ConsoleDataService:
                 "path": first.get("path", "<proposta>"),
                 "kind": first.get("kind", "decoy"),
                 "reason": reason,
-                "items": items,
+                "items": shown_items,
                 "state": d["state"],
                 "created_at": d["created_at"],
             })
@@ -1598,6 +1612,7 @@ def create_console_handler(
     tls_enabled: bool = False,
     extra_get_routes: dict[str, Callable] | None = None,
     extra_post_routes: dict[str, Callable] | None = None,
+    approve_proposal_fn: Callable[[str, Any], str] | None = None,
 ) -> type[http.server.BaseHTTPRequestHandler]:
     """Cria classe HTTP RequestHandler segura com sessão HttpOnly, CSRF e CSP (§14.4, §16)."""
     if not session_token or not isinstance(session_token, str):
@@ -1932,6 +1947,15 @@ def create_console_handler(
                 prop_id = unquote(path[len("/api/v1/drafts/approve/"):]).strip()
                 if not prop_id or "/" in prop_id:
                     self._send_json(400, {"ok": False, "error": "proposal_id_invalido"})
+                    return
+                ok_body, body, err_status = self._read_json_body()
+                if not ok_body:
+                    self._send_json(err_status, body)
+                    return
+                if approve_proposal_fn is not None and isinstance(body, dict) and "indexes" in body:
+                    result = approve_proposal_fn(prop_id, body.get("indexes"))
+                    status = {"ok": 200, "empty": 400, "missing": 404}[result]
+                    self._send_json(status, {"ok": result == "ok", "proposal_id": prop_id})
                     return
                 ok = service.approve_proposal(prop_id, actor="local\\console")
                 self._send_json(200 if ok else 404, {"ok": ok, "proposal_id": prop_id})
