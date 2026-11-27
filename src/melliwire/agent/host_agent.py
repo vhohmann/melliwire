@@ -563,7 +563,21 @@ class HostAgent:
                     added_roots.append(r)
                     changed = True
 
-        if added_roots and hasattr(self.recon_aggregator, "enrolled_roots"):
+        if isinstance(remote_inv, dict):
+            remote_ids = {str(k) for k, v in remote_inv.items() if k and v}
+            stale_ids = [tid for tid in list(self.inventory.keys()) if tid not in remote_ids]
+            for tid in stale_ids:
+                self.inventory.pop(tid, None)
+                self._audited_tokens.pop(tid, None)
+                changed = True
+
+        if isinstance(remote_roots, list):
+            remote_root_set = {str(r) for r in remote_roots if r}
+            if any(r not in remote_root_set for r in self.enrolled_roots):
+                self.enrolled_roots = [r for r in self.enrolled_roots if r in remote_root_set]
+                changed = True
+
+        if hasattr(self.recon_aggregator, "enrolled_roots"):
             self.recon_aggregator.enrolled_roots = list(self.enrolled_roots)
 
         if changed:
@@ -673,7 +687,11 @@ class HostAgent:
         record_ids = [int(ev["event_record"]) for ev in events if ev.get("event_record") is not None]
         if record_ids:
             bm_report = self.win_bookmark.check_and_advance(record_ids, save=True)
-            if bm_report.get("gap_detected") or bm_report.get("reset_detected"):
+            is_blind_gap = (
+                bm_report.get("reset_detected")
+                or (self._windows_xml_reader is not None and bm_report.get("gap_detected"))
+            )
+            if is_blind_gap:
                 events.append(EventRecordBookmark.build_blind_event(bm_report))
         return events
 
@@ -717,8 +735,12 @@ class HostAgent:
                     recon_bursts.append(burst)
                 continue
 
-            # 2. Eventos de cegueira (4719 / 4907 / 1102 / lacuna de bookmark) sempre passam
+            # 2. Eventos de cegueira (4719 / 4907 / 1102 / lacuna de bookmark) sempre passam,
+            # exceto 4907 gerado pelo próprio processo do agente ao configurar SACL
             if ev.get("origin") == "blind" or ev.get("kind") == "blind":
+                ev_pid = ev.get("process_id")
+                if ev.get("event_id") == 4907 and ev_pid is not None and int(ev_pid) == os.getpid():
+                    continue
                 triaged = self.triager.process(ev, now=now)
                 if triaged is not None:
                     file_events.append(triaged)
@@ -771,16 +793,6 @@ class HostAgent:
             if status >= 400:
                 summary["ok"] = False
 
-        if send_heartbeat:
-            st = self.audit_status()
-            status, resp = self.client.send_heartbeat(
-                audit_state=st,
-                sacl_tokens_count=int(st.get("sacl_tokens_count", 0)),
-            )
-            self._last_heartbeat_epoch = self._clock()
-            summary["heartbeat_response"] = {"status": status, "body": resp}
-            if status >= 400:
-                summary["ok"] = False
 
         if send_heartbeat:
             st = self.audit_status()

@@ -161,14 +161,31 @@ async function renderCurrentTab(options) {
 
                 <div class="card">
                     <h3 style="margin-bottom:12px">Saúde dos Hosts Enrolados (SACL & Heartbeat)</h3>
-                    ${ana.host_health.map(h => `
-                        <div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--bg-hover);">
+                    ${ana.host_health.map(h => {
+                        let auditText = h.audit || 'desconhecido';
+                        try {
+                            if (typeof auditText === 'string' && auditText.trim().startsWith('{')) {
+                                const parsed = JSON.parse(auditText);
+                                const saclState = String(parsed.sacl || (h.sacl_ok ? 'ok' : 'degraded')).toUpperCase();
+                                const count = Number(parsed.sacl_tokens_count || 0);
+                                const missing = Array.isArray(parsed.sacl_missing_tokens) ? parsed.sacl_missing_tokens.length : 0;
+                                const parts = [`SACL: ${saclState} (${count} ok${missing ? `, ${missing} sem SACL` : ''})`];
+                                if (parsed.gpo_drift || h.gpo_drift) parts.push('GPO Drift');
+                                auditText = parts.join(' · ');
+                            }
+                        } catch (_) {}
+                        const isDegraded = h.status === 'online' && (h.sacl_ok === false || h.gpo_drift === true);
+                        const badgeClass = isDegraded ? 'status-blind' : (h.status === 'online' ? 'status-online' : h.status === 'blind' ? 'status-blind' : 'status-offline');
+                        const badgeLabel = isDegraded ? 'DEGRADADO' : String(h.status || '').toUpperCase();
+                        return `
+                        <div style="display:flex; justify-content:space-between; gap:12px; align-items:center; padding:8px 0; border-bottom:1px solid var(--bg-hover);">
                             <span><code>${escapeHtml(h.hostname)}</code></span>
                             <span>Heartbeat: ${escapeHtml(h.last_heartbeat)}</span>
-                            <span>Auditoria: ${escapeHtml(h.audit)}</span>
-                            <span class="${h.status === 'online' ? 'status-online' : h.status === 'blind' ? 'status-blind' : 'status-offline'}" style="padding:2px 8px; border-radius:4px; font-size:12px;">${escapeHtml(h.status).toUpperCase()}</span>
+                            <span>Auditoria: ${escapeHtml(auditText)}</span>
+                            <span class="${badgeClass}" style="padding:2px 8px; border-radius:4px; font-size:12px;">${escapeHtml(badgeLabel)}</span>
                         </div>
-                    `).join('')}
+                    `;
+                    }).join('')}
                 </div>
             `;
 
