@@ -367,6 +367,8 @@ class HostAgent:
         file_inv, file_roots = load_watch_manifest(self.manifest_path)
         self.inventory: dict[str, str] = dict(inventory) if inventory is not None else file_inv
         self.enrolled_roots: list[str] = list(enrolled_roots) if enrolled_roots is not None else file_roots
+        self._audited_tokens: dict[str, str] = {}
+
 
         self.triager = LocalEventTriager(
             denylist_processes=denylist_processes,
@@ -472,17 +474,21 @@ class HostAgent:
             "credentials_path": str(self.secret_store.path),
         }
 
-    def apply_token_audits(self) -> dict[str, Any]:
-        """Aplica SACLs (Windows) ou regras auditd / inotify (Linux) nas iscas do inventário."""
+    def apply_token_audits(self, tokens: dict[str, str] | None = None) -> dict[str, Any]:
+        """Aplica SACLs (Windows) ou regras auditd / inotify (Linux) nas iscas informadas ou no inventário completo."""
+        target_tokens = self.inventory if tokens is None else tokens
         applied: list[str] = []
         errors: dict[str, str] = {}
         mode = self.os_mode
 
         if mode == "windows":
             sacl = self._get_sacl_manager()
-            for token_id, path in self.inventory.items():
+            for token_id, path in target_tokens.items():
+                if tokens is not None and not Path(path).exists():
+                    continue
                 try:
                     sacl.apply_sacl(path, verify=True)
+                    self._audited_tokens[token_id] = path
                     applied.append(token_id)
                 except Exception as exc:
                     errors[token_id] = str(exc)
@@ -491,9 +497,12 @@ class HostAgent:
         la = self._get_linux_audit()
         avail = la.is_auditd_available()
         if avail.get("available"):
-            for token_id, path in self.inventory.items():
+            for token_id, path in target_tokens.items():
+                if tokens is not None and not Path(path).exists():
+                    continue
                 try:
                     la.add_token_watch(path, token_id, verify=True)
+                    self._audited_tokens[token_id] = path
                     applied.append(token_id)
                 except Exception as exc:
                     errors[token_id] = str(exc)
@@ -503,10 +512,11 @@ class HostAgent:
             if self.inotify_watcher is None:
                 self.inotify_watcher = InotifyFallbackWatcher()
                 self._owns_inotify = True
-            for token_id, path in self.inventory.items():
+            for token_id, path in target_tokens.items():
                 try:
                     if Path(path).exists():
                         self.inotify_watcher.add_watch(path, token_id=token_id)
+                        self._audited_tokens[token_id] = path
                         applied.append(token_id)
                 except Exception as exc:
                     errors[token_id] = str(exc)
@@ -518,6 +528,56 @@ class HostAgent:
             }
 
         return {"mode": "none", "applied": applied, "errors": {"auditd": "auditd indisponível"}}
+
+    def sync_from_heartbeat(self, resp: Any) -> dict[str, Any]:
+        """Mescla inventário/raízes devolvidos pelo Collector e aplica SACL nos tokens novos."""
+        if not isinstance(resp, dict):
+            return {"added_tokens": [], "added_roots": [], "audit": None}
+
+        remote_inv = resp.get("inventory")
+        remote_roots = resp.get("enrolled_roots")
+        pending: dict[str, str] = {}
+        added_tokens: list[str] = []
+        added_roots: list[str] = []
+        changed = False
+
+        if isinstance(remote_inv, dict):
+            for raw_tid, raw_path in remote_inv.items():
+                if not raw_tid or not raw_path:
+                    continue
+                tid, path = str(raw_tid), str(raw_path)
+                if self.inventory.get(tid) != path:
+                    self.inventory[tid] = path
+                    added_tokens.append(tid)
+                    changed = True
+                if self._audited_tokens.get(tid) != path:
+                    pending[tid] = path
+
+        if isinstance(remote_roots, list):
+            for raw_root in remote_roots:
+                if not raw_root:
+                    continue
+                r = str(raw_root)
+                if r not in self.enrolled_roots:
+                    self.enrolled_roots.append(r)
+                    added_roots.append(r)
+                    changed = True
+
+        if added_roots and hasattr(self.recon_aggregator, "enrolled_roots"):
+            self.recon_aggregator.enrolled_roots = list(self.enrolled_roots)
+
+        if changed:
+            try:
+                save_watch_manifest(
+                    self.manifest_path,
+                    inventory=self.inventory,
+                    enrolled_roots=self.enrolled_roots,
+                )
+            except OSError:
+                pass
+
+        audit_res = self.apply_token_audits(pending) if pending else None
+        return {"added_tokens": added_tokens, "added_roots": added_roots, "audit": audit_res}
 
     def audit_status(self) -> dict[str, Any]:
         """Coleta estado atual de auditoria/SACL/drift para envio no heartbeat (§10.7)."""
@@ -722,6 +782,18 @@ class HostAgent:
             if status >= 400:
                 summary["ok"] = False
 
+        if send_heartbeat:
+            st = self.audit_status()
+            status, resp = self.client.send_heartbeat(
+                audit_state=st,
+                sacl_tokens_count=int(st.get("sacl_tokens_count", 0)),
+            )
+            self._last_heartbeat_epoch = self._clock()
+            summary["heartbeat_response"] = {"status": status, "body": resp}
+            if status >= 400:
+                summary["ok"] = False
+            else:
+                summary["manifest_sync"] = self.sync_from_heartbeat(resp)
         return summary
 
     def run_forever(

@@ -394,6 +394,46 @@ class Collector:
 
         return alarm_id, False
 
+    def _load_host_watch_manifest(self, host_id: str) -> tuple[dict[str, str], list[str]]:
+        """Retorna inventário de iscas ativas e raízes enroladas para sincronização no heartbeat."""
+        tok_sql = """
+            SELECT id, path FROM tokens
+            WHERE state IN ('planting', 'planted')
+              AND path IS NOT NULL
+              AND (
+                host_id = ?
+                OR (
+                  host_id IS NULL
+                  AND (
+                    system_id IN (SELECT system_id FROM system_hosts WHERE host_id = ?)
+                    OR system_id IN (SELECT system_id FROM approved_zones WHERE host_id = ?)
+                    OR NOT EXISTS (SELECT 1 FROM system_hosts)
+                  )
+                )
+              )
+        """
+        root_sql = """
+            SELECT DISTINCT root FROM systems
+            WHERE root IS NOT NULL AND root != ''
+              AND (
+                id IN (SELECT system_id FROM system_hosts WHERE host_id = ?)
+                OR id IN (SELECT system_id FROM approved_zones WHERE host_id = ?)
+                OR id IN (SELECT system_id FROM tokens WHERE host_id = ?)
+                OR NOT EXISTS (SELECT 1 FROM system_hosts)
+              )
+        """
+        if self.db is not None:
+            tok_rows = self.db.query_all(tok_sql, (host_id, host_id, host_id))
+            root_rows = self.db.query_all(root_sql, (host_id, host_id, host_id))
+        else:
+            with self._db_lock:
+                tok_rows = self.conn.execute(tok_sql, (host_id, host_id, host_id)).fetchall()
+                root_rows = self.conn.execute(root_sql, (host_id, host_id, host_id)).fetchall()
+
+        inventory = {str(r["id"]): str(r["path"]) for r in tok_rows if r["path"]}
+        enrolled_roots = [str(r["root"]) for r in root_rows if r["root"]]
+        return inventory, enrolled_roots
+
     def handle_heartbeat(self, host_id: str, body_bytes: bytes) -> tuple[int, dict]:
         """Processa /v1/heartbeat: atualiza estado e health do host (§10.7, §12.1)."""
         data = json.loads(body_bytes.decode("utf-8") or "{}")
@@ -419,9 +459,16 @@ class Collector:
             )
 
         self._run_write(_save_hb, description="heartbeat")
+        inventory, enrolled_roots = self._load_host_watch_manifest(host_id)
 
-        return 200, {"status": "ok", "host_id": host_id, "timestamp": now_str}
-
+        return 200, {
+            "status": "ok",
+            "host_id": host_id,
+            "timestamp": now_str,
+            "inventory": inventory,
+            "enrolled_roots": enrolled_roots,
+        }
+    
     def handle_ingest_file(
         self,
         host_id: str,

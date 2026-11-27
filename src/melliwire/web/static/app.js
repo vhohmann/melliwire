@@ -85,9 +85,6 @@ async function renderCurrentTab(options) {
             return;
         }
         if (!force && iscasHold()) {
-            // #region agent log
-            fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d5c802'},body:JSON.stringify({sessionId:'d5c802',runId:'pre-fix',hypothesisId:'E',location:'app.js:renderCurrentTab',message:'render held',data:{submit:iscasSubmit,checked:iscasChecked(),flight:iscasFlight},timestamp:Date.now()})}).catch(()=>{});
-            // #endregion
             return;
         }
         iscasFlight = true;
@@ -183,9 +180,6 @@ async function renderCurrentTab(options) {
             const res = await fetchSecure('/api/v1/heatmap');
             if (!res.ok) throw new Error('Falha na API');
             const data = await res.json();
-            // #region agent log
-            fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d5c802'},body:JSON.stringify({sessionId:'d5c802',runId:'pre-fix',hypothesisId:'D',location:'app.js:heatmap',message:'heatmap payload',data:{tree:Array.isArray(data.tree)?data.tree.length:null,keys:Object.keys(data||{})},timestamp:Date.now()})}).catch(()=>{});
-            // #endregion
 
             area.innerHTML = `
                 <div class="card">
@@ -252,9 +246,6 @@ async function renderCurrentTab(options) {
                 : almData.alarms.filter(a => a.severity === severityFilter);
             const places = Array.isArray(spotData.places) ? spotData.places : [];
             if (currentTab !== 'iscas' || iscasEpoch !== epoch) {
-                // #region agent log
-                fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d5c802'},body:JSON.stringify({sessionId:'d5c802',runId:'pre-fix',hypothesisId:'E',location:'app.js:iscas',message:'render dropped',data:{tab:currentTab,epoch:iscasEpoch,started:epoch},timestamp:Date.now()})}).catch(()=>{});
-                // #endregion
                 return;
             }
 
@@ -447,17 +438,11 @@ function bindIscaForms(area) {
         form.addEventListener('click', (event) => {
             const pressed = form.querySelector('button');
             if (!pressed || event.target !== pressed) return;
-            // #region agent log
-            fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d5c802'},body:JSON.stringify({sessionId:'d5c802',runId:'pre-fix',hypothesisId:'A',location:'app.js:bindIscaForms',message:'approve clicked',data:{kind:form.dataset.iscaForm,disabled:pressed.disabled,checked:form.querySelectorAll('input[type="checkbox"]:checked').length},timestamp:Date.now()})}).catch(()=>{});
-            // #endregion
         }, true);
         form.addEventListener('submit', async (event) => {
             event.preventDefault();
             const boxes = [...form.querySelectorAll('input[type="checkbox"]:checked')];
             if (!boxes.length) {
-                // #region agent log
-                fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d5c802'},body:JSON.stringify({sessionId:'d5c802',runId:'pre-fix',hypothesisId:'A',location:'app.js:submit',message:'submit without boxes',data:{kind:form.dataset.iscaForm},timestamp:Date.now()})}).catch(()=>{});
-                // #endregion
                 return;
             }
             iscasEpoch += 1;
@@ -476,9 +461,6 @@ function bindIscaForms(area) {
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(body),
                 });
-                // #region agent log
-                fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'d5c802'},body:JSON.stringify({sessionId:'d5c802',runId:'pre-fix',hypothesisId:'B',location:'app.js:submit',message:'approve response',data:{kind:form.dataset.iscaForm,status:res.status,ok:res.ok,paths:boxes.length,flight:iscasFlight},timestamp:Date.now()})}).catch(()=>{});
-                // #endregion
                 if (!res.ok) {
                     sync();
                     return;

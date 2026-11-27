@@ -309,12 +309,17 @@ def test_repo_map_persists_digest_for_enrolled_system(tmp_path, monkeypatch):
 
         provider.start_repo_map(str(other))
         _wait(provider, "Map ready.")
-        assert db.query_all("SELECT id FROM digests") == []
-        assert provider.get_panorama()["pipeline_status"]["mapping"] == "idle"
+        other_rows = db.query_all("SELECT system_id FROM digests")
+        assert len(other_rows) == 1
+        assert other_rows[0]["system_id"] != enrolled["system_id"]
+        assert provider.get_panorama()["pipeline_status"]["mapping"] == "active"
 
         provider.start_repo_map(str(repo))
         _wait(provider, "Map ready.")
-        rows = db.query_all("SELECT system_id, payload_json FROM digests")
+        rows = db.query_all(
+            "SELECT system_id, payload_json FROM digests WHERE system_id = ?",
+            (enrolled["system_id"],),
+        )
         assert len(rows) == 1
         assert rows[0]["system_id"] == enrolled["system_id"]
         assert json.loads(rows[0]["payload_json"])["calls"] == ["main -> load"]

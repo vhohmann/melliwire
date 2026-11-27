@@ -1197,26 +1197,6 @@ class ConsoleDataService:
             )
 
         tree = [entries[k] for k in entry_order]
-        # #region agent log
-        try:
-            with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as _handle:
-                _handle.write(
-                    __import__("json").dumps(
-                        {
-                            "sessionId": "d5c802",
-                            "runId": "post-fix",
-                            "hypothesisId": "D",
-                            "location": "api.py:get_heatmap",
-                            "message": "heatmap result",
-                            "data": {"systems": len(systems), "digests": len(digests), "zones": len(zones), "tree": len(tree)},
-                            "timestamp": int(__import__("time").time() * 1000),
-                        }
-                    )
-                    + "\n"
-                )
-        except OSError:
-            pass
-        # #endregion
         return strip_sensitive_fields({"tree": tree})
 
     # ------------------------------------------------------------------

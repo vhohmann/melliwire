@@ -263,25 +263,6 @@ def _llama_binary() -> Path:
         ready.chmod(0o755)
     return ready
 
-
-def _dbg(hypothesis, message, data) -> None:
-    # #region agent log
-    try:
-        line = json.dumps({
-            "sessionId": "d5c802",
-            "hypothesisId": hypothesis,
-            "location": "setup_tools.py:ensure_model",
-            "message": message,
-            "data": data,
-            "timestamp": int(time.time() * 1000),
-        })
-        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    except OSError:
-        pass
-    # #endregion
-
-
 def _port_open() -> bool:
     with socket.socket() as sock:
         sock.settimeout(0.3)
@@ -457,9 +438,6 @@ def ensure_model(status=None, key=None, select: bool = False) -> None:
             if status:
                 status("Starting the model.")
             binary = _llama_binary()
-            # #region agent log
-            _dbg("E", "before start", {"gguf_bytes": gguf.stat().st_size, "exe_bytes": binary.stat().st_size, "port_open": _port_open()})
-            # #endregion
             flags = {}
             if os.name == "nt":
                 flags["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -475,26 +453,14 @@ def ensure_model(status=None, key=None, select: bool = False) -> None:
             log_handle.close()
             (data_dir() / "llama.pid").write_text(str(proc.pid), encoding="utf-8")
             (data_dir() / "llama.model").write_text(key, encoding="utf-8")
-            # #region agent log
-            _dbg("A", "spawned", {"pid": proc.pid})
-            # #endregion
+
         except SetupError:
             raise
         except (OSError, urllib.error.URLError, json.JSONDecodeError, zipfile.BadZipFile, tarfile.TarError):
             raise SetupError("Não consegui baixar o modelo.") from None
     for tick in range(60):
         if _port_open():
-            # #region agent log
-            _dbg("C", "port open", {"tick": tick, "exit": proc.poll(), "log_bytes": log_path.stat().st_size})
-            # #endregion
             _mark_ready(status, key, select)
             return
-        if tick in (2, 20, 59):
-            # #region agent log
-            _dbg("B", "still waiting", {"tick": tick, "exit": proc.poll(), "log_bytes": log_path.stat().st_size, "port_open": _port_open()})
-            # #endregion
         time.sleep(1)
-    # #region agent log
-    _dbg("A", "gave up", {"exit": proc.poll(), "log_bytes": log_path.stat().st_size, "tail": log_path.read_text(encoding="utf-8", errors="replace")[-400:]})
-    # #endregion
     raise SetupError("Não consegui iniciar o modelo.")

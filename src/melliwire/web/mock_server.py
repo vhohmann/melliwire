@@ -181,31 +181,6 @@ def draft_view(row: dict) -> dict:
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
-def _dbg(hypothesis: str, location: str, message: str, data: dict) -> None:
-    # #region agent log
-    try:
-        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "sessionId": "d5c802",
-                        "runId": "post-fix",
-                        "hypothesisId": hypothesis,
-                        "location": location,
-                        "message": message,
-                        "data": data,
-                        "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
-    except OSError:
-        pass
-    # #endregion
-
-
 def _default_db_path() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
@@ -680,16 +655,10 @@ class ConsoleDataProvider:
             if isinstance(payload, dict)
         }
         if self.mock or self._db is None:
-            # #region agent log
-            _dbg("B", "mock_server.py:_persist_repo_digest", "skip save", {"mock": self.mock, "has_db": self._db is not None, "counts": counts})
-            # #endregion
             return None
         try:
             target = canonical_root(path)
         except OSError:
-            # #region agent log
-            _dbg("E", "mock_server.py:_persist_repo_digest", "root failed", {"counts": counts})
-            # #endregion
             return None
         system_id = None
         systems = 0
@@ -708,9 +677,6 @@ class ConsoleDataProvider:
                 enrolled_now = True
             except (OSError, ValueError):
                 return None
-        # #region agent log
-        _dbg("A", "mock_server.py:_persist_repo_digest", "enroll match", {"systems": systems, "matched": bool(system_id), "enrolled_now": enrolled_now, "counts": counts})
-        # #endregion
         now = _utc_now()
         self._db.write(
             lambda conn: save_digest(conn, system_id, payload, created_at=now),
@@ -737,9 +703,6 @@ class ConsoleDataProvider:
                 payload = map_folder(path)
                 system_id = self._persist_repo_digest(path, payload)
             except (MapError, SecretInDigest) as exc:
-                # #region agent log
-                _dbg("E", "mock_server.py:start_repo_map", "map failed", {"error": type(exc).__name__})
-                # #endregion
                 with self._repo_lock:
                     self._repo_status = (
                         "O mapa tinha um segredo e foi descartado."
@@ -749,9 +712,6 @@ class ConsoleDataProvider:
                     self._repo_mapping = False
                 return
             view = map_view(payload)
-            # #region agent log
-            _dbg("C", "mock_server.py:start_repo_map", "view ready", {"empty": bool(view.get("empty")), "sections": len(view.get("sections") or []), "saved": bool(system_id)})
-            # #endregion
             with self._repo_lock:
                 self._repo_view = view
                 self._repo_system_id = system_id
@@ -853,14 +813,8 @@ class ConsoleDataProvider:
                         approved=True,
                         hmac_key=_PLANT_HMAC,
                     )
-                    # #region agent log
-                    _dbg("D", "mock_server.py:_record_plants", "plant ok", {"rel": planted["path"], "exists": Path(target).is_file()})
-                    # #endregion
                     continue
                 except Exception as exc:
-                    # #region agent log
-                    _dbg("D", "mock_server.py:_record_plants", "plant failed", {"error": type(exc).__name__, "code": str(exc)[:80] if isinstance(exc, ValueError) else ""})
-                    # #endregion
                     row = conn.execute(
                         "SELECT id FROM tokens WHERE system_id = ? AND path = ?",
                         (system_id, target),
@@ -959,16 +913,10 @@ class ConsoleDataProvider:
                 result = _op(conn)
         if result == "ok":
             self.log_audit(actor, "approve", proposal_id, "Aprovado via Consola Local")
-        # #region agent log
-        _dbg("C", "mock_server.py:approve_proposal", "draft result", {"result": result})
-        # #endregion
         return result
 
     def apply_create_places(self, paths, actor: str = "local\\console") -> str:
         if not isinstance(paths, list) or not paths:
-            # #region agent log
-            _dbg("C", "mock_server.py:apply_create_places", "apply empty", {"reason": "no-paths"})
-            # #endregion
             return "empty"
         allowed = {
             place["path"]: place
@@ -996,9 +944,6 @@ class ConsoleDataProvider:
                 }
             )
         if not chosen:
-            # #region agent log
-            _dbg("C", "mock_server.py:apply_create_places", "apply empty", {"reason": "no-match", "paths": len(paths), "allowed": len(allowed)})
-            # #endregion
             return "empty"
         proposal_id = str(uuid.uuid4())
         payload = json.dumps(chosen, ensure_ascii=False)
@@ -1064,19 +1009,6 @@ class ConsoleDataProvider:
                 result = _op(conn)
         if result == "ok":
             self.log_audit(actor, "approve", proposal_id, "Lugares para criar arquivo")
-        # #region agent log
-        _dbg(
-            "C",
-            "mock_server.py:apply_create_places",
-            "apply result",
-            {
-                "result": result,
-                "chosen": len(chosen),
-                "has_system": bool(getattr(self, "_repo_system_id", None)),
-                "db": self._db is not None,
-            },
-        )
-        # #endregion
         return result
 
     def reject_proposal(self, proposal_id: str, actor: str = "local\\console") -> bool:
