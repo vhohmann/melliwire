@@ -1204,3 +1204,107 @@ def test_concurrent_http_reads_and_writes_over_wal(console_env):
     assert not errors, f"Falhas sob concorrência HTTP/WAL: {errors}"
     assert console_env["db"].writer.writes_failed == 0
 
+
+def test_heatmap_cleanup_and_optional_token_alarm_filters(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    db = Database(tmp_path / "filters.db")
+    try:
+        enrolled = db.enroll_system(repo, name="app", host_id="h1", hostname="SRV-1", os_name="windows")
+        sys_id = enrolled["system_id"]
+        now = datetime.now(timezone.utc)
+
+        def _seed(conn):
+            conn.executemany(
+                """INSERT INTO tokens (
+                    id, system_id, host_id, zone_id, origin, kind, path, sha256,
+                    style, secret_hmac, callback_host, state, planted_at, expires_at
+                ) VALUES (?, ?, ?, NULL, 'static', 'decoy', ?, 'sha', 'env', ?, NULL, ?, ?, NULL)""",
+                [
+                    ("TOK-PLANTED", sys_id, "h1", str(repo / "active.env"), "hmac-1", "planted", utc_now_iso(now)),
+                    ("TOK-REMOVED", sys_id, "h1", str(repo / "gone.env"), "hmac-2", "removed", utc_now_iso(now - timedelta(hours=1))),
+                    ("TOK-EXPIRED", sys_id, "h1", str(repo / "old.env"), "hmac-3", "expired", utc_now_iso(now - timedelta(hours=2))),
+                ],
+            )
+            alarms = [
+                ("ALM-ACTIVE", "TOK-PLANTED", "h1", "file", "medium", "read", str(repo / "active.env"), utc_now_iso(now), "new"),
+                ("ALM-REM-TOK", "TOK-REMOVED", "h1", "file", "high", "tamper", str(repo / "gone.env"), utc_now_iso(now), "new"),
+                ("ALM-BLIND-4907", None, "h1", "blind", "high", "blind", "object_sacl", utc_now_iso(now), "new"),
+                ("ALM-BLIND-GAP", None, "h1", "blind", "high", "blind", "Security", utc_now_iso(now), "new"),
+                ("ALM-SELFTEST", None, "h1", "selftest", "low", "read", "C:/selftest/probe.env", utc_now_iso(now), "new"),
+                ("ALM-ACK-ORPHAN", None, "h1", "file", "medium", "read", "C:/old/acked.env", utc_now_iso(now), "acknowledged"),
+            ]
+            for idx in range(25):
+                ts = utc_now_iso(now - timedelta(minutes=idx))
+                alarms.append((f"ALM-ORPHAN-{idx:02d}", None, "h1", "file", "medium", "read", f"C:/orphan/file_{idx:02d}.env", ts, "new"))
+
+            conn.executemany(
+                """INSERT INTO alarms (
+                    id, token_id, host_id, session_id, origin, severity, kind,
+                    object_name, dedupe_key, raw_json, occurred_at, received_at, state
+                ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, '{}', ?, ?, ?)""",
+                [
+                    (aid, tid, hid, origin, sev, kind, obj, f"dk-{aid}", occ, occ, st)
+                    for aid, tid, hid, origin, sev, kind, obj, occ, st in alarms
+                ],
+            )
+
+        db.write(_seed, description="seed_cleanup_and_filters")
+        service = ConsoleDataService(db)
+        token = secrets.token_urlsafe(16)
+        handler_cls = create_console_handler(service, session_token=token, port=0)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            auth = {"Cookie": f"melliwire_session={token}"}
+
+            st, _, raw_hm = _http_request(port, "GET", "/api/v1/heatmap", headers=auth)
+            assert st == 200
+            hm_paths = [n["path"] for n in json.loads(raw_hm)["tree"]]
+            assert any(p.endswith("active.env") for p in hm_paths)
+            assert not any(p.endswith("gone.env") or p.endswith("old.env") for p in hm_paths)
+            assert "object_sacl" not in hm_paths
+            assert "Security" not in hm_paths
+            assert "C:/selftest/probe.env" not in hm_paths
+            assert "C:/old/acked.env" not in hm_paths
+            orphan_paths = [p for p in hm_paths if p.startswith("C:/orphan/file_")]
+            assert len(orphan_paths) == 20
+            assert "C:/orphan/file_00.env" in orphan_paths
+            assert "C:/orphan/file_24.env" not in orphan_paths
+
+            st, _, raw_tok_all = _http_request(port, "GET", "/api/v1/tokens", headers=auth)
+            assert st == 200
+            assert len(json.loads(raw_tok_all)["tokens"]) == 3
+
+            st, _, raw_tok_filtered = _http_request(port, "GET", "/api/v1/tokens?exclude_removed=1", headers=auth)
+            assert st == 200
+            tok_ids = {t["id"] for t in json.loads(raw_tok_filtered)["tokens"]}
+            assert tok_ids == {"TOK-PLANTED", "TOK-EXPIRED"}
+
+            st, _, raw_alm_all = _http_request(port, "GET", "/api/v1/alarms", headers=auth)
+            assert st == 200
+            assert json.loads(raw_alm_all)["total"] == 31
+
+            st, _, raw_alm_filtered = _http_request(
+                port,
+                "GET",
+                "/api/v1/alarms?state=new&exclude_origins=blind,selftest&hide_removed=1&limit=50",
+                headers=auth,
+            )
+            assert st == 200
+            alm_ids = {a["id"] for a in json.loads(raw_alm_filtered)["alarms"]}
+            assert "ALM-ACTIVE" in alm_ids
+            assert "ALM-REM-TOK" not in alm_ids
+            assert "ALM-BLIND-4907" not in alm_ids
+            assert "ALM-BLIND-GAP" not in alm_ids
+            assert "ALM-SELFTEST" not in alm_ids
+            assert "ALM-ACK-ORPHAN" not in alm_ids
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+    finally:
+        db.close()
+
+

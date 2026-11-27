@@ -22,6 +22,10 @@ from melliwire.reports.html_export import generate_html_report
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "web" / "static"
 DEFAULT_TOKEN_BUDGET_HOURLY = 5000
 MAX_POST_BODY_BYTES = 256 * 1024  # 256 KB
+MAX_HEATMAP_ORPHANS = 20
+
+_HEATMAP_IGNORED_ORIGINS = frozenset({"blind", "selftest"})
+_HEATMAP_IGNORED_ORPHAN_OBJECTS = frozenset({"object_sacl", "security", "audit_policy"})
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -851,15 +855,23 @@ class ConsoleDataService:
             "SELECT id, system_id, host_id, path_prefix, state FROM approved_zones"
         )
         tokens = self.db.query_all(
-            "SELECT id, system_id, host_id, zone_id, origin, kind, path, state FROM tokens"
+            """SELECT id, system_id, host_id, zone_id, origin, kind, path, state
+               FROM tokens
+               WHERE LOWER(state) NOT IN ('removed', 'expired')"""
         )
         alarms = self.db.query_all(
-            "SELECT id, token_id, host_id, origin, kind, object_name, severity FROM alarms"
+            """SELECT id, token_id, host_id, origin, kind, object_name, severity, occurred_at, state
+               FROM alarms
+               ORDER BY occurred_at DESC, received_at DESC"""
         )
 
         # Indexa alarmes por token_id e por caminho normalizado (e relativo)
         alarms_by_token: dict[str, list[dict[str, Any]]] = {}
         for a in alarms:
+            a_origin = str(a.get("origin") or "").lower()
+            a_kind = str(a.get("kind") or "").lower()
+            if a_origin in _HEATMAP_IGNORED_ORIGINS or a_kind in _HEATMAP_IGNORED_ORIGINS:
+                continue
             if a.get("token_id"):
                 alarms_by_token.setdefault(a["token_id"], []).append(a)
 
@@ -869,6 +881,10 @@ class ConsoleDataService:
             target_rel = _to_relative_path(entry_path, sys_root)
             matched = []
             for a in alarms:
+                a_origin = str(a.get("origin") or "").lower()
+                a_kind = str(a.get("kind") or "").lower()
+                if a_origin in _HEATMAP_IGNORED_ORIGINS or a_kind in _HEATMAP_IGNORED_ORIGINS:
+                    continue
                 obj = a.get("object_name")
                 if not obj:
                     continue
@@ -1175,12 +1191,30 @@ class ConsoleDataService:
 
         orphan_groups: dict[str, list[dict[str, Any]]] = {}
         for a in alarms:
+            if str(a.get("state") or "").lower() == "acknowledged":
+                continue
+            a_origin = str(a.get("origin") or "").lower()
+            a_kind = str(a.get("kind") or "").lower()
+            if a_origin in _HEATMAP_IGNORED_ORIGINS or a_kind in _HEATMAP_IGNORED_ORIGINS:
+                continue
             obj = _norm_slash(a.get("object_name"))
-            if not obj or obj in known_paths or obj in known_rel_paths or a.get("token_id"):
+            if (
+                not obj
+                or obj.lower() in _HEATMAP_IGNORED_ORPHAN_OBJECTS
+                or obj in known_paths
+                or obj in known_rel_paths
+                or a.get("token_id")
+            ):
                 continue
             orphan_groups.setdefault(obj, []).append(a)
 
-        for obj, group in orphan_groups.items():
+        sorted_orphans = sorted(
+            orphan_groups.items(),
+            key=lambda kv: max((str(item.get("occurred_at") or "") for item in kv[1]), default=""),
+            reverse=True,
+        )[:MAX_HEATMAP_ORPHANS]
+
+        for obj, group in sorted_orphans:
             has_non_recon = any(
                 a.get("origin") not in ("recon",) and a.get("kind") != "recon_burst"
                 for a in group
@@ -1206,6 +1240,8 @@ class ConsoleDataService:
         self,
         system_id: str | None = None,
         state: str | None = None,
+        *,
+        exclude_removed: bool = False,
     ) -> dict[str, Any]:
         tok_clauses: list[str] = []
         tok_params: list[Any] = []
@@ -1215,6 +1251,8 @@ class ConsoleDataService:
         if state:
             tok_clauses.append("state = ?")
             tok_params.append(state)
+        elif exclude_removed:
+            tok_clauses.append("LOWER(state) != 'removed'")
         tok_where = f" WHERE {' AND '.join(tok_clauses)}" if tok_clauses else ""
 
         # Projeção explícita: NUNCA seleciona secret_hmac!
@@ -1313,6 +1351,8 @@ class ConsoleDataService:
         kind: str | None = None,
         state: str | None = None,
         token_kind: str | None = None,
+        exclude_origins: str | list[str] | tuple[str, ...] | None = None,
+        hide_removed: bool = False,
         limit: int = 200,
     ) -> dict[str, Any]:
         safe_limit = max(1, min(int(limit), 1000))
@@ -1334,6 +1374,20 @@ class ConsoleDataService:
         if token_kind:
             clauses.append("LOWER(t.kind) = LOWER(?)")
             params.append(token_kind.strip())
+
+        if exclude_origins:
+            if isinstance(exclude_origins, str):
+                raw_excluded = exclude_origins.split(",")
+            else:
+                raw_excluded = list(exclude_origins)
+            excluded = [item.strip().lower() for item in raw_excluded if isinstance(item, str) and item.strip()]
+            if excluded:
+                placeholders = ", ".join("?" for _ in excluded)
+                clauses.append(f"LOWER(a.origin) NOT IN ({placeholders})")
+                params.extend(excluded)
+
+        if hide_removed:
+            clauses.append("(a.token_id IS NULL OR (t.id IS NOT NULL AND LOWER(t.state) != 'removed'))")
 
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
 
@@ -1847,11 +1901,14 @@ def create_console_handler(
                 return
 
             if path == "/api/v1/tokens":
+                exclude_removed_raw = (self._qs_first(qs, "exclude_removed") or "").lower()
+                exclude_removed = exclude_removed_raw in ("1", "true", "yes")
                 self._send_json(
                     200,
                     service.get_tokens(
                         system_id=self._qs_first(qs, "system_id"),
                         state=self._qs_first(qs, "state"),
+                        exclude_removed=exclude_removed,
                     ),
                 )
                 return
@@ -1863,6 +1920,8 @@ def create_console_handler(
                 except ValueError:
                     self._send_json(400, {"error": "limit_invalido"})
                     return
+                hide_removed_raw = (self._qs_first(qs, "hide_removed") or "").lower()
+                hide_removed = hide_removed_raw in ("1", "true", "yes")
                 self._send_json(
                     200,
                     service.get_alarms(
@@ -1871,6 +1930,8 @@ def create_console_handler(
                         kind=self._qs_first(qs, "kind"),
                         state=self._qs_first(qs, "state"),
                         token_kind=self._qs_first(qs, "token_kind"),
+                        exclude_origins=self._qs_first(qs, "exclude_origins"),
+                        hide_removed=hide_removed,
                         limit=limit,
                     ),
                 )
