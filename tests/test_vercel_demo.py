@@ -14,7 +14,7 @@ def test_demo_map_does_not_call_indexer(monkeypatch):
         called.append(path)
         raise AssertionError("indexer")
 
-    monkeypatch.setattr("honeywire.__main__.map_folder", boom)
+    monkeypatch.setattr("melliwire.engine.__main__.map_folder", boom)
     demo = DemoProvider()
     view = demo.start_repo_map(r"C:\private")
     assert called == []

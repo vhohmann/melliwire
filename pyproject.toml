@@ -1,7 +1,8 @@
 [project]
-name = "melliwire"  # Atualizado para a marca nova
+name = "melliwire"
 version = "0.1.0"
 description = "Map, plan, validate and plant honeytokens."
+license = { text = "Apache-2.0" }
 requires-python = ">=3.12"
 dependencies = []
 
@@ -9,14 +10,14 @@ dependencies = []
 dev = ["pytest>=8"]
 
 [project.scripts]
-melliwire = "melliwire.cli:main"  
+melliwire = "melliwire.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-where = ["src"]  
+where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

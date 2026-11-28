@@ -2,7 +2,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from honeywire.responder import FALLBACK, respond
+from melliwire.engine.responder import FALLBACK, respond
 
 
 def test_untrusted_input_and_static_fallback():

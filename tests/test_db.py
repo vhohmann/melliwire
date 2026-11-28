@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from honeywire.store import connect as legacy_connect
+from melliwire.engine.store import connect as legacy_connect
 from melliwire.db import (
     LATEST_SCHEMA_VERSION,
     OFFICIAL_TABLES,

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from honeywire.store import SCHEMA as BASE_SCHEMA
+from melliwire.engine.store import SCHEMA as BASE_SCHEMA
 from melliwire.secrets_store import (
     default_config_path,
     default_db_path,
@@ -48,7 +48,7 @@ OFFICIAL_TABLES = (
     "audit_log",
 )
 
-# v1: 6 tabelas base compatíveis com honeywire.store (PRAGMA user_version = 1)
+# v1: 6 tabelas base compatíveis com melliwire.engine.store (PRAGMA user_version = 1)
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS systems (
   id            TEXT PRIMARY KEY,

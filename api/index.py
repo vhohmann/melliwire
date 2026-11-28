@@ -9,7 +9,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from honeywire.ui import map_view
+from melliwire.engine.ui import map_view
 from melliwire.web.mock_server import ConsoleDataProvider, create_handler
 
 DEMO_TOKEN = "demo"

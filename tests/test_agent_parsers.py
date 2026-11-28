@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
+
+_NO_SYMLINK = pytest.mark.skipif(
+    os.name == "nt",
+    reason="criação de symlink requer Developer Mode ou SeCreateSymbolicLink no Windows",
+)
 
 from melliwire.agent.aggregator import (
     DEFAULT_DENYLIST_PROCESSES,
@@ -176,6 +182,7 @@ def test_normalize_windows_unc_ads_short83_slashes_and_dotdot():
     )
 
 
+@_NO_SYMLINK
 def test_normalize_posix_symlinks_and_deleted_target(tmp_path: Path):
     real_dir = tmp_path / "real_repo"
     real_dir.mkdir()
@@ -204,6 +211,7 @@ def test_normalize_posix_symlinks_and_deleted_target(tmp_path: Path):
     )
 
 
+@_NO_SYMLINK
 def test_match_inventory_path_and_is_under_roots_adversarial(tmp_path: Path):
     dev_map = {r"\Device\HarddiskVolume3": "C:"}
     short_map = {r"C:\REPO\SECRE~1.ENV": r"C:\Repo\secret_prod.env"}
@@ -1056,6 +1064,7 @@ def test_recon_aggregator_4625_linux_eacces_and_enrolled_roots():
         threshold=3,
         window_seconds=30.0,
         enrolled_roots=["/srv/app/repo"],
+        norm_kwargs={"platform_mode": "posix"},
     )
 
     # Falha EACCES fora da raiz enrolada é ignorada
