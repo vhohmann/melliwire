@@ -47,6 +47,14 @@ melliwire/
 
 > Os comandos `map`, `propose`, `review` e `plant` usam `MELLIWIRE_DB_PATH` quando o banco está fora do diretório padrão.
 
+0. **Instalação (Python 3.12+):**
+
+```powershell
+git clone https://github.com/DeusData/melliwire.git
+cd melliwire
+pip install -e .
+```
+
 1. **Habilite a auditoria de sistema de arquivos (terminal Administrador):**
 
 ```powershell
@@ -54,6 +62,8 @@ auditpol /set /subcategory:"File System" /success:enable /failure:enable
 ```
 
 2. **Inicialize o banco fora do repositório, enrole o projeto e cadastre a zona sandbox:**
+
+> A pasta da zona (ex.: `deploy/sandbox`) precisa existir no repositório alvo e estar listada no `.gitignore` dele; caso contrário, o `zone add` recusa o cadastro.
 
 ```powershell
 $env:MELLIWIRE_DB_PATH = "..\demo_state\demo_melliwire.db"
@@ -73,13 +83,28 @@ python -m melliwire.cli plant
 
 4. **Suba o servidor (Console Web + Coletor + Callback) e conecte o agente elevado:**
 
+> `MODEL_BASE_URL` e `MODEL_NAME` são opcionais antes do `serve`; se omitidas, o Tier 2 usa fallback determinístico.
+
 ```powershell
+# Gere o código one-time de enrolamento do agente
+python -c "from melliwire.collector import Collector; c = Collector(db_path=r'..\demo_state\demo_melliwire.db'); print(c.create_enroll_code(host_id='HOST-FINTECH-01')['code'])"
+
 # Terminal 1 (servidor)
+# $env:MODEL_BASE_URL = "http://127.0.0.1:11434/v1"
+# $env:MODEL_NAME = "qwen2.5:0.5b"
 python -m melliwire.cli serve --host 127.0.0.1 --port 8787 --db $env:MELLIWIRE_DB_PATH
 
-# Terminal 2 (agente como Administrador, usando código gerado pelo coletor)
+# Terminal 2 (agente como Administrador, usando o código gerado acima)
 python -m melliwire.cli agent enroll --collector http://127.0.0.1:8787 --code <ENROLL_CODE> --host HOST-FINTECH-01 --state-dir ..\demo_state\agent_state
 python -m melliwire.cli agent run --state-dir ..\demo_state\agent_state --interval 1 --heartbeat-interval 5
+```
+
+5. **Verificação e testes:**
+
+```powershell
+python -m melliwire.cli doctor
+python -m melliwire.cli selftest
+pytest
 ```
 
 ## Como rodar o mapa
@@ -219,3 +244,7 @@ Código em Python 3.12, biblioteca padrão (`sqlite3`, `http.server`, `urllib.re
 - Rajada de robôs no servidor de callback não gasta tokens (barrados no cache).
 - Cliente de modelo contra um HTTP falso, inclusive uma URL `127.0.0.1`, devolve a lista de placements ou o corpo de API.
 - Teste de descoberta atesta que o invasor não consegue mapear as iscas por padrão visual.
+
+## Licença
+
+Este repositório segue o modelo **Open Core**: o núcleo do MelliWIRE (CLI, agente de host, coletor, callback e console local) é distribuído sob a licença **Apache 2.0** (veja [LICENSE](LICENSE)). Recursos de gestão centralizada de frota, servidores gerenciados e conectores SIEM compõem a **Plataforma Enterprise** fechada.
