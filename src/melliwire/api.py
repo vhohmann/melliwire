@@ -699,17 +699,56 @@ class ConsoleDataService:
                 )
                 add_link(src_node, cb_node, "callback")
 
-        # 3. Calcula layout determinístico (5 colunas x altura 200) para renderização SVG direta
+        # 2b. Limita nós de zona/diretório aos mais relevantes (máx. 8), priorizando zonas com tokens ou incidentes
+        max_zone_nodes = 8
+        zone_nodes = [n for n in nodes.values() if n["type"] == "zone"]
+        if len(zone_nodes) > max_zone_nodes:
+            token_zone_ids = {t.get("zone_id") for t in tokens if t.get("zone_id")}
+            link_counts: dict[str, int] = {}
+            has_token_link: set[str] = set()
+            for (src, dst), link in links.items():
+                cnt = int(link.get("count", 1))
+                link_counts[src] = link_counts.get(src, 0) + cnt
+                link_counts[dst] = link_counts.get(dst, 0) + cnt
+                if src in nodes and dst in nodes:
+                    if nodes[dst]["type"] == "token":
+                        has_token_link.add(src)
+                    if nodes[src]["type"] == "token":
+                        has_token_link.add(dst)
+
+            def _zone_rank(zn: dict[str, Any]) -> tuple[int, int, int, int, str]:
+                nid = zn["id"]
+                zid = zn.get("zone_id")
+                has_tok = 1 if (nid in has_token_link or (zid and zid in token_zone_ids)) else 0
+                incidents = link_counts.get(nid, 0)
+                is_approved = 1 if nid.startswith("zone:") else 0
+                return (has_tok, 1 if incidents > 0 else 0, incidents, is_approved, nid)
+
+            ranked_zones = sorted(zone_nodes, key=_zone_rank, reverse=True)
+            pruned_zone_ids = {zn["id"] for zn in ranked_zones[max_zone_nodes:]}
+            for pid in pruned_zone_ids:
+                nodes.pop(pid, None)
+            links = {
+                k: v for k, v in links.items()
+                if v["from"] in nodes and v["to"] in nodes
+            }
+            connected_sources = {v["from"] for v in links.values()}
+            for nid in [k for k, v in nodes.items() if v["type"] == "source" and k not in connected_sources]:
+                nodes.pop(nid, None)
+
+        # 3. Calcula layout determinístico (5 colunas x altura dinâmica) para renderização SVG direta
         col_x = {0: 70, 1: 220, 2: 400, 3: 580, 4: 740}
         by_col: dict[int, list[dict[str, Any]]] = {c: [] for c in range(5)}
         for node in nodes.values():
             by_col[node["column"]].append(node)
+        max_col_nodes = max((len(col_nodes) for col_nodes in by_col.values()), default=1)
+        svg_height = max(240, max_col_nodes * 72 + 40)
         for col, col_nodes in by_col.items():
             col_nodes.sort(key=lambda item: item["id"])
             count = len(col_nodes)
             for idx, node in enumerate(col_nodes):
                 node["x"] = col_x[col]
-                node["y"] = round(((idx + 1) / (count + 1)) * 200)
+                node["y"] = round(((idx + 1) / (count + 1)) * svg_height)
 
         ordered_nodes = sorted(nodes.values(), key=lambda item: (item["column"], item["id"]))
         ordered_links = sorted(links.values(), key=lambda item: (item["from"], item["to"]))

@@ -38,6 +38,7 @@ from melliwire.agent.path_norm import (
 from melliwire.agent.windows_sacl import (
     AuditPolicyManager,
     WindowsSaclManager,
+    query_latest_security_record_id,
     query_security_events_xml,
 )
 from melliwire.collector import sign_request
@@ -379,7 +380,7 @@ class HostAgent:
             threshold=recon_threshold,
             window_seconds=recon_window_seconds,
             clock=self._clock,
-            enrolled_roots=self.enrolled_roots or None,
+            enrolled_roots=list(self.enrolled_roots),
             norm_kwargs={
                 "platform_mode": "windows" if self.os_mode == "windows" else "posix",
                 "device_map": device_map,
@@ -665,7 +666,14 @@ class HostAgent:
         }
 
     def _collect_windows_events(self) -> list[dict[str, Any]]:
-        last_id = self.win_bookmark.load() or 0
+        last_id = self.win_bookmark.load()
+        if last_id is None:
+            if self._windows_xml_reader is None:
+                latest_id = query_latest_security_record_id()
+                if latest_id is not None:
+                    self.win_bookmark.save(latest_id)
+                    return []
+            last_id = 0
         if self._windows_xml_reader is not None:
             xml_bytes = self._windows_xml_reader(last_id)
         else:

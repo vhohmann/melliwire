@@ -1089,3 +1089,25 @@ def query_security_events_xml(
     if isinstance(out, str):
         return out.encode("utf-8")
     return bytes(out)
+
+
+def query_latest_security_record_id(
+    runner: Callable[..., Any] = subprocess.run,
+) -> int | None:
+    """Retorna o EventRecordID mais recente do canal Security para cold start do bookmark."""
+    cmd = ["wevtutil", "qe", "Security", "/c:1", "/rd:true", "/f:xml"]
+    try:
+        proc = runner(cmd, capture_output=True, check=False)
+    except OSError:
+        return None
+    if getattr(proc, "returncode", 1) != 0 or not getattr(proc, "stdout", None):
+        return None
+    raw = proc.stdout
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", errors="ignore")
+        if "\x00" in text:
+            text = raw.decode("utf-16-le", errors="ignore")
+    else:
+        text = str(raw)
+    match = re.search(r"<EventRecordID>(\d+)</EventRecordID>", text)
+    return int(match.group(1)) if match else None

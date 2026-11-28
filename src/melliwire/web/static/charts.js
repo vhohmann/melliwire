@@ -164,9 +164,9 @@ function renderTopologyGraph(containerId, topology) {
         : [];
 
     const width = 800;
-    const height = 220;
 
     if (!rawNodes.length) {
+        const height = 240;
         container.innerHTML = `<svg width="100%" height="${height}" viewBox="0 0 ${width} ${height}">
             <text x="${width / 2}" y="${height / 2}" fill="var(--fg-muted)" font-size="13" text-anchor="middle">Nenhuma trilha de ataque ou topologia ativa registrada ainda.</text>
         </svg>`;
@@ -193,6 +193,9 @@ function renderTopologyGraph(containerId, topology) {
         if (!buckets.has(col)) buckets.set(col, []);
         buckets.get(col).push(n);
     });
+
+    const maxNodesInColumn = Math.max(1, ...Array.from(buckets.values(), g => g.length));
+    const height = Math.max(240, maxNodesInColumn * 72 + 40);
 
     const sortedCols = Array.from(buckets.keys()).sort((a, b) => a - b);
     const colSpan = sortedCols.length > 1 ? (width - 140) / (sortedCols.length - 1) : 0;
