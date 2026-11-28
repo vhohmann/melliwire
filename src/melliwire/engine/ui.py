@@ -176,18 +176,36 @@ def open_window() -> None:
     import tkinter as tk
     from tkinter import filedialog, scrolledtext
 
-    from honeywire.__main__ import MapError, map_folder
-    from honeywire.map_adapter import make_runner
-    from honeywire.setup_tools import SetupError, ensure_indexer, ensure_model
+    from melliwire.engine.__main__ import MapError, map_folder
+    from melliwire.engine.map_adapter import make_runner
+    from melliwire.engine.setup_tools import (
+        MODELS,
+        MODEL_CHOICES,
+        SetupError,
+        ensure_indexer,
+        ensure_model,
+        install_model,
+        selected_key,
+    )
 
     window = tk.Tk()
-    window.title("Honeywire")
+    window.title("MelliWIRE")
     window.geometry("760x640")
     face = "Segoe UI"
     window.option_add("*Font", (face, 11))
     status = tk.StringVar(value="Choose a folder.")
     tk.Label(window, textvariable=status, anchor="w").pack(fill="x", padx=16, pady=(12, 8))
-    chosen = {"path": "", "mapping": False}
+    chosen = {"path": "", "mapping": False, "installing": False}
+    current = selected_key() if selected_key() in MODEL_CHOICES else "0.5b"
+    shown = tk.StringVar(value=MODELS[current]["label"])
+    key_for = {MODELS[key]["label"]: key for key in MODEL_CHOICES}
+    pick = tk.Frame(window)
+    pick.pack(fill="x", padx=16, pady=(0, 8))
+    tk.Label(pick, text="Model").pack(side="left")
+    tk.OptionMenu(pick, shown, *[MODELS[key]["label"] for key in MODEL_CHOICES]).pack(side="left", padx=8)
+    tk.Button(pick, text="Install", command=lambda: threading.Thread(target=install_choice, daemon=True).start()).pack(
+        side="left"
+    )
 
     def set_status(message, force=False):
         def apply():
@@ -259,6 +277,24 @@ def open_window() -> None:
             return
         show(payload)
         set_status("Map ready.", force=True)
+
+    def install_choice():
+        if chosen["installing"]:
+            return
+        chosen["installing"] = True
+        key = key_for[shown.get()]
+
+        def report(message):
+            set_status(message, force=True)
+
+        try:
+            note = install_model(key, report)
+            ensure_model(report, key=key, select=True)
+            set_status(note + " Este modelo está em uso.", force=True)
+        except SetupError as exc:
+            set_status(str(exc), force=True)
+        finally:
+            chosen["installing"] = False
 
     def boot():
         try:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from honeywire.planter import secret_hmac
+from melliwire.engine.planter import secret_hmac
 from melliwire.adaptive import AdaptiveEngine
 from melliwire.callback import CallbackServer, extract_token_and_path
 from melliwire.collector import (

@@ -15,9 +15,36 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-GGUF_NAME = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
-GGUF_URL = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/" + GGUF_NAME
-MODEL_NAME = "qwen2.5-0.5b-instruct"
+# Official Qwen3.5 weights have no GGUF repo. These are the Q4_K_M files of
+# Qwen/Qwen3.5-9B (5680522464 bytes) and Qwen/Qwen3.5-27B (16740812704 bytes).
+DEFAULT_KEY = "0.5b"
+MODEL_CHOICES = ("0.5b", "9b", "27b")
+MODELS = {
+    "0.5b": {
+        "label": "Qwen 2.5 0.5B",
+        "name": "qwen2.5-0.5b-instruct",
+        "repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+        "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "min_bytes": 300_000_000,
+    },
+    "9b": {
+        "label": "Qwen 3.5 9B",
+        "name": "qwen3.5-9b",
+        "repo": "unsloth/Qwen3.5-9B-GGUF",
+        "file": "Qwen3.5-9B-Q4_K_M.gguf",
+        "min_bytes": 5_000_000_000,
+    },
+    "27b": {
+        "label": "Qwen 3.5 27B",
+        "name": "qwen3.5-27b",
+        "repo": "unsloth/Qwen3.5-27B-GGUF",
+        "file": "Qwen3.5-27B-Q4_K_M.gguf",
+        "min_bytes": 15_000_000_000,
+    },
+}
+GGUF_NAME = MODELS[DEFAULT_KEY]["file"]
+MODEL_NAME = MODELS[DEFAULT_KEY]["name"]
+GGUF_URL = "https://huggingface.co/" + MODELS[DEFAULT_KEY]["repo"] + "/resolve/main/" + GGUF_NAME
 MODEL_HOST = "127.0.0.1"
 MODEL_PORT = 11434
 _INDEX_LOCK = threading.Lock()
@@ -31,8 +58,8 @@ class SetupError(Exception):
 def data_dir() -> Path:
     if os.name == "nt":
         root = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(root) / "honeywire"
-    return Path.home() / ".honeywire"
+        return Path(root) / "melliwire"
+    return Path.home() / ".melliwire"
 
 
 def host_kind():
@@ -109,7 +136,7 @@ def _download(url, dest: Path, status=None, label="") -> None:
     partial = dest.with_suffix(dest.suffix + ".part")
     if status and label:
         status(label)
-    request = urllib.request.Request(url, headers={"User-Agent": "honeywire"})
+    request = urllib.request.Request(url, headers={"User-Agent": "melliwire"})
     with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as handle:
         while True:
             chunk = response.read(1024 * 1024)
@@ -121,7 +148,7 @@ def _download(url, dest: Path, status=None, label="") -> None:
 
 def _latest(repo):
     url = f"https://api.github.com/repos/{repo}/releases/latest"
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "honeywire"})
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "melliwire"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.loads(response.read().decode())
 
@@ -206,7 +233,7 @@ def _llama_release_asset():
     # releases/latest is only a tag pointer and has no binaries.
     os_name, arch = host_kind()
     url = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "honeywire"})
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "melliwire"})
     with urllib.request.urlopen(request, timeout=60) as response:
         releases = json.loads(response.read().decode())
     for release in releases:
@@ -236,58 +263,186 @@ def _llama_binary() -> Path:
         ready.chmod(0o755)
     return ready
 
-
-def _dbg(hypothesis, message, data) -> None:
-    # #region agent log
-    try:
-        line = json.dumps({
-            "sessionId": "d5c802",
-            "hypothesisId": hypothesis,
-            "location": "setup_tools.py:ensure_model",
-            "message": message,
-            "data": data,
-            "timestamp": int(time.time() * 1000),
-        })
-        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-d5c802.log", "a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    except OSError:
-        pass
-    # #endregion
-
-
 def _port_open() -> bool:
     with socket.socket() as sock:
         sock.settimeout(0.3)
         return sock.connect_ex((MODEL_HOST, MODEL_PORT)) == 0
 
 
-def ensure_model(status=None) -> None:
-    os.environ["MODEL_NAME"] = MODEL_NAME
-    if _port_open():
-        if status:
-            status("Model ready")
-        return
-    with _MODEL_LOCK:
-        if _port_open():
-            if status:
-                status("Model ready")
-            return
-        gguf = data_dir() / "models" / GGUF_NAME
+def model_spec(key: str) -> dict:
+    try:
+        return MODELS[key]
+    except KeyError:
+        raise SetupError("Modelo desconhecido. Use 9b ou 27b.") from None
+
+
+def model_url(spec: dict) -> str:
+    return "https://huggingface.co/" + spec["repo"] + "/resolve/main/" + spec["file"]
+
+
+def gguf_path(spec: dict) -> Path:
+    return data_dir() / "models" / spec["file"]
+
+
+def gguf_ready(spec: dict) -> bool:
+    path = gguf_path(spec)
+    return path.is_file() and path.stat().st_size >= spec["min_bytes"]
+
+
+def choice_labels() -> list[str]:
+    return [MODELS[key]["label"] for key in MODEL_CHOICES]
+
+
+def _selected_path() -> Path:
+    return data_dir() / "selected-model.txt"
+
+
+def selected_key() -> str | None:
+    path = _selected_path()
+    if not path.is_file():
+        return None
+    key = path.read_text(encoding="utf-8").strip()
+    return key if key in MODELS else None
+
+
+def save_selected(key: str) -> None:
+    model_spec(key)
+    root = data_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    _selected_path().write_text(key + "\n", encoding="utf-8")
+
+
+def boot_key() -> str:
+    key = selected_key() or DEFAULT_KEY
+    if key != DEFAULT_KEY and not gguf_ready(MODELS[key]):
+        return DEFAULT_KEY
+    return key
+
+
+def active_model_name() -> str:
+    chosen = os.environ.get("MODEL_NAME", "")
+    if chosen:
+        return chosen
+    key = selected_key()
+    if key is None:
+        return ""
+    return MODELS[key]["name"]
+
+
+def _select_step(spec: dict) -> str:
+    return f"Na janela, escolha {spec['label']} e pressione Install."
+
+
+def install_model(key: str, status=None, dry_run: bool = False) -> str:
+    spec = model_spec(key)
+    path = gguf_path(spec)
+    step = _select_step(spec)
+    if gguf_ready(spec):
+        return f"{spec['label']} já está instalado. {step}"
+    if dry_run:
+        return f"Baixaria {spec['label']} ({spec['repo']}/{spec['file']}) para {path}. {step}"
+    try:
+        _download(model_url(spec), path, status, "Downloading the model.")
+    except SetupError:
+        raise
+    except (OSError, urllib.error.URLError):
+        raise SetupError("Não consegui baixar o modelo.") from None
+    if not gguf_ready(spec):
+        path.unlink(missing_ok=True)
+        raise SetupError("Não consegui baixar o modelo.")
+    return f"{spec['label']} instalado. {step}"
+
+
+def _served_key() -> str | None:
+    path = data_dir() / "llama.model"
+    if not path.is_file():
+        return None
+    key = path.read_text(encoding="utf-8").strip()
+    return key if key in MODELS else None
+
+
+def _serving(key: str) -> bool:
+    if not _port_open():
+        return False
+    running = _served_key()
+    if running == key:
+        return True
+    # shortcut: an open 11434 with no pid file is treated as the default model; upgrade if that port is shared
+    return running is None and key == DEFAULT_KEY
+
+
+def _stop_owned() -> bool:
+    # shortcut: the pid file is trusted; upgrade if 11434 is shared with another server
+    pid_path = data_dir() / "llama.pid"
+    if not pid_path.is_file():
+        return False
+    try:
+        pid = int(pid_path.read_text(encoding="utf-8").strip())
+    except ValueError:
+        pid_path.unlink(missing_ok=True)
+        return False
+    if os.name == "nt":
+        done = subprocess.run(
+            ["taskkill", "/PID", str(pid), "/F"],
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        stopped = done.returncode == 0
+    else:
+        import signal
+
         try:
-            if not gguf.exists() or gguf.stat().st_size < 300_000_000:
-                _download(GGUF_URL, gguf, status, "Downloading the model.")
+            os.kill(pid, signal.SIGTERM)
+            stopped = True
+        except OSError:
+            stopped = False
+    if not stopped:
+        pid_path.unlink(missing_ok=True)
+        return not _port_open()
+    for _ in range(25):
+        if not _port_open():
+            break
+        time.sleep(0.2)
+    pid_path.unlink(missing_ok=True)
+    (data_dir() / "llama.model").unlink(missing_ok=True)
+    return not _port_open()
+
+
+def _mark_ready(status, key: str, select: bool) -> None:
+    os.environ["MODEL_NAME"] = MODELS[key]["name"]
+    if select:
+        save_selected(key)
+    if status:
+        status("Model ready")
+
+
+def ensure_model(status=None, key=None, select: bool = False) -> None:
+    if key is None:
+        key = boot_key()
+    spec = model_spec(key)
+    if _serving(key):
+        _mark_ready(status, key, select)
+        return
+    proc = None
+    log_path = data_dir() / "llama-server.log"
+    with _MODEL_LOCK:
+        if _serving(key):
+            _mark_ready(status, key, select)
+            return
+        if _port_open() and not _stop_owned():
+            raise SetupError("A porta 11434 já está em uso.")
+        gguf = gguf_path(spec)
+        try:
+            if not gguf_ready(spec):
+                _download(model_url(spec), gguf, status, "Downloading the model.")
             if status:
                 status("Starting the model.")
             binary = _llama_binary()
-            # #region agent log
-            _dbg("E", "before start", {"gguf_bytes": gguf.stat().st_size, "exe_bytes": binary.stat().st_size, "port_open": _port_open()})
-            # #endregion
             flags = {}
             if os.name == "nt":
                 flags["creationflags"] = subprocess.CREATE_NO_WINDOW
             else:
                 flags["start_new_session"] = True
-            log_path = data_dir() / "llama-server.log"
             log_handle = log_path.open("ab")
             proc = subprocess.Popen(
                 [str(binary), "-m", str(gguf), "--host", MODEL_HOST, "--port", str(MODEL_PORT)],
@@ -296,27 +451,16 @@ def ensure_model(status=None) -> None:
                 **flags,
             )
             log_handle.close()
-            # #region agent log
-            _dbg("A", "spawned", {"pid": proc.pid})
-            # #endregion
+            (data_dir() / "llama.pid").write_text(str(proc.pid), encoding="utf-8")
+            (data_dir() / "llama.model").write_text(key, encoding="utf-8")
+
         except SetupError:
             raise
         except (OSError, urllib.error.URLError, json.JSONDecodeError, zipfile.BadZipFile, tarfile.TarError):
             raise SetupError("Não consegui baixar o modelo.") from None
     for tick in range(60):
         if _port_open():
-            # #region agent log
-            _dbg("C", "port open", {"tick": tick, "exit": proc.poll(), "log_bytes": log_path.stat().st_size})
-            # #endregion
-            if status:
-                status("Model ready")
+            _mark_ready(status, key, select)
             return
-        if tick in (2, 20, 59):
-            # #region agent log
-            _dbg("B", "still waiting", {"tick": tick, "exit": proc.poll(), "log_bytes": log_path.stat().st_size, "port_open": _port_open()})
-            # #endregion
         time.sleep(1)
-    # #region agent log
-    _dbg("A", "gave up", {"exit": proc.poll(), "log_bytes": log_path.stat().st_size, "tail": log_path.read_text(encoding="utf-8", errors="replace")[-400:]})
-    # #endregion
     raise SetupError("Não consegui iniciar o modelo.")

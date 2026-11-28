@@ -3,9 +3,9 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from honeywire.map_adapter import build_digest, save_digest
-from honeywire.redact import SecretInDigest
-from honeywire.store import connect
+from melliwire.engine.map_adapter import build_digest, save_digest
+from melliwire.engine.redact import SecretInDigest
+from melliwire.engine.store import connect
 
 CREATED = "2026-01-01T00:00:00Z"
 

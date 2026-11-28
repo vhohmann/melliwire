@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from honeywire.validator import validate
+from melliwire.engine.validator import validate
 
 from test_digest import git_repo
 

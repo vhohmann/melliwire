@@ -2,15 +2,14 @@
 
 import json
 import logging
-import os
 import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from honeywire.planner import propose
-from honeywire.planter import plant
+from melliwire.engine.planner import propose, wants_create
+from melliwire.engine.planter import plant
 from melliwire.collector import _iso, _now_utc, _parse_timestamp
 from melliwire.db import ensure_schema, get_connection
 
@@ -28,7 +27,7 @@ class AdaptiveEngine:
         model_base_url: str | None = None,
         model_name: str | None = None,
         planner_client=None,
-        max_workers: int = 2,
+        max_workers: int = 1,
     ):
         self.conn = conn or get_connection(db_path)
         ensure_schema(self.conn)
@@ -82,6 +81,14 @@ class AdaptiveEngine:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def _count_active_in_zone(self, zone_id: str) -> int:
+        with self._lock:
+            row_count = self.conn.execute(
+                "SELECT COUNT(*) as cnt FROM tokens WHERE zone_id = ? AND state IN ('planting', 'planted')",
+                (zone_id,),
+            ).fetchone()
+            return int(row_count["cnt"]) if row_count else 0
+
     def is_zone_eligible(self, zone: dict, now: datetime | None = None) -> bool:
         """Valida cooldown, teto máximo de tokens ativos e orçamento da zona (§5)."""
         now = now or _now_utc()
@@ -90,12 +97,7 @@ class AdaptiveEngine:
 
         with self._lock:
             # 1. Valida contagem máxima de tokens ativos
-            row_count = self.conn.execute(
-                "SELECT COUNT(*) as cnt FROM tokens WHERE zone_id = ? AND state IN ('planting', 'planted')",
-                (zone_id,),
-            ).fetchone()
-            active_count = row_count["cnt"] if row_count else 0
-            if active_count >= int(zone["max_tokens"]):
+            if self._count_active_in_zone(zone_id) >= int(zone["max_tokens"]):
                 return False
 
             # 2. Valida cooldown_seconds
@@ -124,7 +126,7 @@ class AdaptiveEngine:
         if not zones:
             return []
 
-        planted_ids = []
+        planted_ids: list[str] = []
         root = root or self.get_root_for_system(system_id)
 
         # Carrega o digest mais recente
@@ -149,23 +151,30 @@ class AdaptiveEngine:
             if not self.is_zone_eligible(zone, now):
                 continue
 
-            zone_prefix = zone["path_prefix"].replace("\\", "/").strip("/")
+            max_tokens = int(zone["max_tokens"])
+            remaining_slots = max_tokens - self._count_active_in_zone(zone["id"])
+            if remaining_slots <= 0:
+                continue
 
-            # Invoca o planejador oficial honeywire.planner.propose
+            zone_prefix = (zone.get("path_prefix") or "").replace("\\", "/").strip("/")
+            planted_in_zone = 0
+
+            # Invoca o planejador oficial melliwire.engine.planner.propose
             extra_client = {"client": self.planner_client} if self.planner_client else {}
             try:
-                prop_id = propose(
-                    self.conn,
-                    system_id=system_id,
-                    digest=digest,
-                    digest_id=digest_id,
-                    zone_id=zone["id"],
-                    trigger={"reason": trigger_reason, "directory": zone_prefix, **trigger_data},
-                    budget_remaining=zone.get("token_budget_hourly"),
-                    base_url=self.model_base_url,
-                    model=self.model_name,
-                    **extra_client,
-                )
+                with self._lock:
+                    prop_id = propose(
+                        self.conn,
+                        system_id=system_id,
+                        digest=digest,
+                        digest_id=digest_id,
+                        zone_id=zone["id"],
+                        trigger={"reason": trigger_reason, "directory": zone_prefix, **trigger_data},
+                        budget_remaining=zone.get("token_budget_hourly"),
+                        base_url=self.model_base_url,
+                        model=self.model_name,
+                        **extra_client,
+                    )
             except Exception as err:
                 logger.warning("Falha no propose: %s", err)
                 continue
@@ -182,9 +191,16 @@ class AdaptiveEngine:
                 placements = []
 
             for item in placements:
-                rel = item.get("path", "").replace("\\", "/").lstrip("/")
-                if not rel.startswith(zone_prefix + "/"):
-                    rel = f"{zone_prefix}/{Path(rel).name}"
+                if planted_in_zone >= remaining_slots:
+                    break
+                if isinstance(item, dict) and not wants_create(item):
+                    continue
+                rel = (item.get("path") or "").replace("\\", "/").lstrip("/")
+                filename = Path(rel).name
+                if not filename:
+                    continue
+                if zone_prefix and not rel.startswith(zone_prefix + "/"):
+                    rel = f"{zone_prefix}/{filename}"
 
                 # Iscas automáticas de zona NUNCA são decoy (sempre local ou runtime_copy) (§4.3)
                 kind = "runtime_copy" if trigger_reason == "lateral" else "local"
@@ -202,17 +218,16 @@ class AdaptiveEngine:
                 # Tenta plantar em disco se a raiz existir
                 if root and Path(root).exists():
                     try:
-                        token_id = plant(
-                            self.conn,
-                            system_id=system_id,
-                            root=root,
-                            item=plant_item,
-                            approved=True,
-                            hmac_key=self.hmac_key,
-                            now=now,
-                        )
-                        planted_ids.append(token_id)
                         with self._lock:
+                            token_id = plant(
+                                self.conn,
+                                system_id=system_id,
+                                root=root,
+                                item=plant_item,
+                                approved=True,
+                                hmac_key=self.hmac_key,
+                                now=now,
+                            )
                             self.conn.execute(
                                 """INSERT INTO audit_log (id, actor, action, object, detail, at)
                                    VALUES (?, 'system', 'plant', ?, ?, ?)""",
@@ -224,48 +239,65 @@ class AdaptiveEngine:
                                 ),
                             )
                             self.conn.commit()
+                        planted_ids.append(token_id)
+                        planted_in_zone += 1
                     except Exception as err:
-                        logger.debug("Planter recusou placement: %s", err)
+                        logger.warning("Planter recusou placement %s: %s", rel, err)
                 else:
-                    # Modo mock / sem disco físico: registra diretamente o token reativo
+                    # Modo mock / sem disco físico: registra diretamente o token reativo com TTL
                     token_id = secrets.token_hex(16).upper()
-                    with self._lock:
-                        self.conn.execute(
-                            """INSERT INTO tokens (
-                                id, system_id, host_id, zone_id, origin, kind, path, sha256,
-                                style, secret_hmac, callback_host, state, planted_at, expires_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'planted', ?, NULL)""",
-                            (
-                                token_id,
-                                system_id,
-                                host_id,
-                                zone["id"],
-                                "recon_triggered" if trigger_reason == "recon" else "lateral_triggered",
-                                kind,
-                                str(Path(zone["path_prefix"]) / Path(rel).name),
-                                secrets.token_hex(32),
-                                plant_item["style"],
-                                secrets.token_hex(32),
-                                now_str,
-                            ),
-                        )
-                        self.conn.commit()
-                    planted_ids.append(token_id)
-
-                # Respeita o teto da zona
-                if len(planted_ids) >= int(zone["max_tokens"]):
-                    break
+                    ttl_seconds = int(zone.get("ttl_seconds") or 0)
+                    expires_at = _iso(now + timedelta(seconds=ttl_seconds)) if ttl_seconds > 0 else None
+                    fallback_path = str(Path(zone["path_prefix"]) / filename) if zone.get("path_prefix") else filename
+                    try:
+                        with self._lock:
+                            self.conn.execute(
+                                """INSERT INTO tokens (
+                                    id, system_id, host_id, zone_id, origin, kind, path, sha256,
+                                    style, secret_hmac, callback_host, state, planted_at, expires_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'planted', ?, ?)""",
+                                (
+                                    token_id,
+                                    system_id,
+                                    host_id,
+                                    zone["id"],
+                                    "recon_triggered" if trigger_reason == "recon" else "lateral_triggered",
+                                    kind,
+                                    fallback_path,
+                                    secrets.token_hex(32),
+                                    plant_item["style"],
+                                    secrets.token_hex(32),
+                                    now_str,
+                                    expires_at,
+                                ),
+                            )
+                            self.conn.commit()
+                        planted_ids.append(token_id)
+                        planted_in_zone += 1
+                    except Exception as err:
+                        logger.warning("Falha ao registrar token reativo em modo fallback (%s): %s", fallback_path, err)
 
         return planted_ids
 
+    def _run_for_host(self, host_id: str, trigger_reason: str, trigger_data: dict, root: Path | None) -> None:
+        try:
+            system_id = self.get_system_for_host(host_id)
+            if not system_id:
+                return
+            self.evaluate_and_plant(
+                system_id=system_id,
+                host_id=host_id,
+                trigger_reason=trigger_reason,
+                trigger_data=trigger_data,
+                root=root,
+            )
+        except Exception:
+            logger.exception("Erro inesperado no worker adaptativo (%s)", trigger_reason)
+
     def on_recon(self, host_id: str, trigger: dict, root: Path | None = None) -> None:
         """Gatilho acionado ao receber recon_burst no Coletor (§12.3)."""
-        system_id = self.get_system_for_host(host_id)
-        if not system_id:
-            return
         self.executor.submit(
-            self.evaluate_and_plant,
-            system_id=system_id,
+            self._run_for_host,
             host_id=host_id,
             trigger_reason="recon",
             trigger_data=trigger,
@@ -274,12 +306,8 @@ class AdaptiveEngine:
 
     def on_file_access(self, host_id: str, token_id: str | None, kind: str, root: Path | None = None) -> None:
         """Gatilho acionado no primeiro toque em isca (expansão lateral) (§4.3, §12.3)."""
-        system_id = self.get_system_for_host(host_id)
-        if not system_id:
-            return
         self.executor.submit(
-            self.evaluate_and_plant,
-            system_id=system_id,
+            self._run_for_host,
             host_id=host_id,
             trigger_reason="lateral",
             trigger_data={"token_id": token_id, "kind": kind},

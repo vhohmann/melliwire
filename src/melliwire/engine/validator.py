@@ -6,7 +6,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from honeywire.redact import looks_secret
+from melliwire.engine.redact import looks_secret
 
 STYLES = {"env", "config", "doc", "ci", "k8s", "home"}
 DECOY_STYLES = {"doc", "ci", "k8s", "config"}
