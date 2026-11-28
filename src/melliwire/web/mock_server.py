@@ -13,11 +13,11 @@ from http import cookies
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from honeywire.map_adapter import save_digest
-from honeywire.planner import PROMPT_VERSION, wants_create
-from honeywire.planter import new_id, plant, render, secret_hmac
-from honeywire.redact import SecretInDigest
-from honeywire.ui import EMPTY, map_view
+from melliwire.engine.map_adapter import save_digest
+from melliwire.engine.planner import PROMPT_VERSION, wants_create
+from melliwire.engine.planter import new_id, plant, render, secret_hmac
+from melliwire.engine.redact import SecretInDigest
+from melliwire.engine.ui import EMPTY, map_view
 from melliwire.api import ConsoleDataService, create_console_handler, validate_bind_address
 from melliwire.db import Database, canonical_root
 from melliwire.reports.html_export import generate_html_report
@@ -697,7 +697,7 @@ class ConsoleDataProvider:
             current = {"status": self._repo_status, **self._repo_view}
 
         def work():
-            from honeywire.__main__ import MapError, map_folder
+            from melliwire.engine.__main__ import MapError, map_folder
 
             try:
                 payload = map_folder(path)

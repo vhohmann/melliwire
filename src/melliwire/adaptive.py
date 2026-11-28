@@ -8,8 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from honeywire.planner import propose, wants_create
-from honeywire.planter import plant
+from melliwire.engine.planner import propose, wants_create
+from melliwire.engine.planter import plant
 from melliwire.collector import _iso, _now_utc, _parse_timestamp
 from melliwire.db import ensure_schema, get_connection
 
@@ -159,7 +159,7 @@ class AdaptiveEngine:
             zone_prefix = (zone.get("path_prefix") or "").replace("\\", "/").strip("/")
             planted_in_zone = 0
 
-            # Invoca o planejador oficial honeywire.planner.propose
+            # Invoca o planejador oficial melliwire.engine.planner.propose
             extra_client = {"client": self.planner_client} if self.planner_client else {}
             try:
                 with self._lock:

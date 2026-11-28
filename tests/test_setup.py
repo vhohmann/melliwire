@@ -1,8 +1,8 @@
 import json
 
-from honeywire.__main__ import route
-from honeywire.planner import propose
-from honeywire.setup_tools import (
+from melliwire.engine.__main__ import route
+from melliwire.engine.planner import propose
+from melliwire.engine.setup_tools import (
     choice_labels,
     install_model,
     model_spec,
@@ -10,7 +10,7 @@ from honeywire.setup_tools import (
     pick_release_asset,
     save_selected,
 )
-from honeywire.store import connect
+from melliwire.engine.store import connect
 
 from test_digest import enroll
 
@@ -33,18 +33,18 @@ def test_qwen_choices_and_install_do_not_redownload(tmp_path, monkeypatch):
     assert model_spec("27b")["file"] == "Qwen3.5-27B-Q4_K_M.gguf"
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setitem(model_spec("9b"), "min_bytes", 4)
-    dest = tmp_path / "honeywire" / "models" / model_spec("9b")["file"]
+    dest = tmp_path / "melliwire" / "models" / model_spec("9b")["file"]
     dest.parent.mkdir(parents=True)
     dest.write_bytes(b"gguf")
     text = install_model("9b")
     assert "já está instalado" in text
     assert "Qwen 3.5 9B" in text
     assert dest.read_bytes() == b"gguf"
-    assert not (tmp_path / "honeywire" / "selected-model.txt").exists()
+    assert not (tmp_path / "melliwire" / "selected-model.txt").exists()
     preview = install_model("27b", dry_run=True)
     assert "Baixaria" in preview
     assert "unsloth/Qwen3.5-27B-GGUF" in preview
-    assert not (tmp_path / "honeywire" / "models" / model_spec("27b")["file"]).exists()
+    assert not (tmp_path / "melliwire" / "models" / model_spec("27b")["file"]).exists()
 
 
 def test_suggestion_uses_the_selected_model(tmp_path, monkeypatch):

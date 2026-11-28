@@ -272,6 +272,11 @@ def _normalize_windows_path(
     if resolver is None and os.name == "nt" and "~" in p:
         resolver = resolve_windows_long_path
 
+    # Rastreia se um resolver personalizado falhou com OSError (arquivo deletado):
+    # nesse caso desabilitamos o realpath do Windows na fase de symlinks para evitar
+    # que os.path.realpath expanda nomes 8.3 que o resolver rejeitou.
+    _custom_resolver_failed = False
+
     if resolver is not None:
         try:
             resolved = resolver(p)
@@ -282,8 +287,10 @@ def _normalize_windows_path(
                 p = _strip_windows_ads(p)
                 p = _collapse_and_norm_windows(p)
         except OSError:
-            # Arquivo deletado (4660) ou inacessível: mantém caminho normalizado atual
-            pass
+            # Arquivo deletado (4660) ou inacessível: mantém caminho normalizado atual.
+            # Marca flag para suprimir o realpath do Windows abaixo (§10.5).
+            if long_path_resolver is not None:
+                _custom_resolver_failed = True
 
     # Resolução de symlink / reparse point (sem falhar se alvo já foi deletado)
     if resolve_symlinks:
@@ -298,7 +305,9 @@ def _normalize_windows_path(
                     p = _collapse_and_norm_windows(p)
             except OSError:
                 pass
-        elif os.name == "nt":
+        elif os.name == "nt" and not _custom_resolver_failed:
+            # Não usa os.path.realpath quando um long_path_resolver personalizado
+            # já tentou resolver (e falhou): realpath expandiria 8.3 indesejados.
             try:
                 resolved_link = os.path.realpath(p)
                 if resolved_link:

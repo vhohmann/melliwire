@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from honeywire.responder import FALLBACK, respond
+from melliwire.engine.responder import FALLBACK, respond
 from melliwire.collector import Collector, _iso, _now_utc, _parse_timestamp
 from melliwire.db import ensure_schema, get_connection
 

@@ -1,8 +1,8 @@
 import json
 
-from honeywire.__main__ import MapError, main, map_folder
-from honeywire.map_adapter import call_lines, commit_view, make_runner
-from honeywire.ui import call_layout, map_sections, map_view
+from melliwire.engine.__main__ import MapError, main, map_folder
+from melliwire.engine.map_adapter import call_lines, commit_view, make_runner
+from melliwire.engine.ui import call_layout, map_sections, map_view
 
 
 def test_unknown_folder_is_indexed_then_mapped(tmp_path, capsys):
@@ -59,7 +59,7 @@ def test_format_follows_the_tool_name(monkeypatch):
 
         return Proc()
 
-    monkeypatch.setattr("honeywire.map_adapter.subprocess.run", fake_run)
+    monkeypatch.setattr("melliwire.engine.map_adapter.subprocess.run", fake_run)
     make_runner("exe")("list_projects")
     make_runner("exe")("index_repository", repo_path="x")
     assert seen[0] == ["exe", "cli", "--quiet", "list_projects", "--format", "json"]

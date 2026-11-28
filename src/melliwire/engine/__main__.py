@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from honeywire.map_adapter import CliError, SecretInDigest, _project, build_digest, make_runner
+from melliwire.engine.map_adapter import CliError, SecretInDigest, _project, build_digest, make_runner
 
 
 class MapError(Exception):
@@ -12,8 +12,8 @@ class MapError(Exception):
 
 
 USAGE = (
-    "Uso: python -m honeywire CAMINHO\n"
-    "     python -m honeywire install 9b|27b [--dry-run]\n"
+    "Uso: python -m melliwire.engine CAMINHO\n"
+    "     python -m melliwire.engine install 9b|27b [--dry-run]\n"
 )
 _INSTALL_KEYS = ("9b", "27b")
 
@@ -44,7 +44,7 @@ def map_folder(path, runner=None):
         raise MapError("A pasta não existe.")
     root = root.resolve()
     if runner is None:
-        from honeywire.setup_tools import SetupError, ensure_indexer
+        from melliwire.engine.setup_tools import SetupError, ensure_indexer
 
         try:
             runner = make_runner(ensure_indexer())
@@ -71,12 +71,12 @@ def main(argv=None, runner=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     kind = route(argv)
     if kind == "window":
-        from honeywire.ui import open_window
+        from melliwire.engine.ui import open_window
 
         open_window()
         return 0
     if kind == "install":
-        from honeywire.setup_tools import SetupError, install_model
+        from melliwire.engine.setup_tools import SetupError, install_model
 
         try:
             print(install_model(argv[1], dry_run=len(argv) == 3))

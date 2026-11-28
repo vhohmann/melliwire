@@ -58,8 +58,8 @@ class SetupError(Exception):
 def data_dir() -> Path:
     if os.name == "nt":
         root = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(root) / "honeywire"
-    return Path.home() / ".honeywire"
+        return Path(root) / "melliwire"
+    return Path.home() / ".melliwire"
 
 
 def host_kind():
@@ -136,7 +136,7 @@ def _download(url, dest: Path, status=None, label="") -> None:
     partial = dest.with_suffix(dest.suffix + ".part")
     if status and label:
         status(label)
-    request = urllib.request.Request(url, headers={"User-Agent": "honeywire"})
+    request = urllib.request.Request(url, headers={"User-Agent": "melliwire"})
     with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as handle:
         while True:
             chunk = response.read(1024 * 1024)
@@ -148,7 +148,7 @@ def _download(url, dest: Path, status=None, label="") -> None:
 
 def _latest(repo):
     url = f"https://api.github.com/repos/{repo}/releases/latest"
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "honeywire"})
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "melliwire"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.loads(response.read().decode())
 
@@ -233,7 +233,7 @@ def _llama_release_asset():
     # releases/latest is only a tag pointer and has no binaries.
     os_name, arch = host_kind()
     url = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "honeywire"})
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "melliwire"})
     with urllib.request.urlopen(request, timeout=60) as response:
         releases = json.loads(response.read().decode())
     for release in releases:

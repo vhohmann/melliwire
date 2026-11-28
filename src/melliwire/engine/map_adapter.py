@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from honeywire.redact import SecretInDigest, looks_secret, redact_obj
+from melliwire.engine.redact import SecretInDigest, looks_secret, redact_obj
 
 SKIP_DIRS = {".git", "node_modules", "vendored"}
 DROP_PARTS = ("snippet", "content", "source", "preview", "line", "raw", "match")

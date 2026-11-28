@@ -9,7 +9,7 @@ import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from honeywire.validator import validate
+from melliwire.engine.validator import validate
 
 _ALPH = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _ORIGIN = {"static": "static", "recon": "recon_triggered", "lateral": "lateral_triggered"}

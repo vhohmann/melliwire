@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from honeywire.planter import secret_hmac
+from melliwire.engine.planter import secret_hmac
 from melliwire.agent.host_agent import HostAgent
 from melliwire.agent.windows_sacl import AuditPolicyManager, WindowsSaclManager
 from melliwire.cli import EXIT_OK, EXIT_POLICY_REFUSED, main as cli_main

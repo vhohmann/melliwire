@@ -2,8 +2,8 @@
 
 import json
 
-from honeywire.model_client import ModelError, chat
-from honeywire.planner import parse_json_content
+from melliwire.engine.model_client import ModelError, chat
+from melliwire.engine.planner import parse_json_content
 
 SYSTEM = (
     "Simule uma API JSON coerente com a arquitetura e com o histórico. "

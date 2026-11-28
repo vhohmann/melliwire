@@ -2,8 +2,8 @@ import json
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from honeywire.planner import SYSTEM, parse_placements, propose
-from honeywire.store import connect
+from melliwire.engine.planner import SYSTEM, parse_placements, propose
+from melliwire.engine.store import connect
 
 from test_digest import CREATED, enroll
 

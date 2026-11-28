@@ -7,8 +7,8 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from honeywire.model_client import LOCAL_BASE, ModelError, chat
-from honeywire.setup_tools import active_model_name
+from melliwire.engine.model_client import LOCAL_BASE, ModelError, chat
+from melliwire.engine.setup_tools import active_model_name
 
 PROMPT_VERSION = "2"
 SYSTEM = (

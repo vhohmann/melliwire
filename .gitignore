@@ -5,5 +5,12 @@ __pycache__/
 venv/
 *.sqlite
 *.sqlite3
+*.db
+*.db-*
+*.egg-info/
+debug-*.log
+demo/
+demo_state/
+demo_fintech/
 .env
 .cursor/

@@ -176,9 +176,9 @@ def open_window() -> None:
     import tkinter as tk
     from tkinter import filedialog, scrolledtext
 
-    from honeywire.__main__ import MapError, map_folder
-    from honeywire.map_adapter import make_runner
-    from honeywire.setup_tools import (
+    from melliwire.engine.__main__ import MapError, map_folder
+    from melliwire.engine.map_adapter import make_runner
+    from melliwire.engine.setup_tools import (
         MODELS,
         MODEL_CHOICES,
         SetupError,
@@ -189,7 +189,7 @@ def open_window() -> None:
     )
 
     window = tk.Tk()
-    window.title("Honeywire")
+    window.title("MelliWIRE")
     window.geometry("760x640")
     face = "Segoe UI"
     window.option_add("*Font", (face, 11))

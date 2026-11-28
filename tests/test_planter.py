@@ -3,9 +3,9 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from honeywire.planter import create_exclusive, crockford, plant, render, verify
-from honeywire.redact import looks_secret
-from honeywire.store import connect
+from melliwire.engine.planter import create_exclusive, crockford, plant, render, verify
+from melliwire.engine.redact import looks_secret
+from melliwire.engine.store import connect
 
 from test_digest import CREATED, enroll, git_repo
 
@@ -102,7 +102,7 @@ def test_exclusive_create_does_not_overwrite(tmp_path, monkeypatch):
         path.write_bytes(b"keep")
         return real(path, data)
 
-    monkeypatch.setattr("honeywire.planter.create_exclusive", race)
+    monkeypatch.setattr("melliwire.engine.planter.create_exclusive", race)
     item = {
         "path": "sandbox/c.md",
         "style": "doc",

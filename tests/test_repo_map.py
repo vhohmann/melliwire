@@ -2,9 +2,9 @@ import json
 import threading
 import time
 
-from honeywire.__main__ import MapError
-from honeywire.store import connect
-from honeywire.ui import map_view
+from melliwire.engine.__main__ import MapError
+from melliwire.engine.store import connect
+from melliwire.engine.ui import map_view
 from melliwire.db import ensure_schema
 from melliwire.web.mock_server import ConsoleDataProvider, bait_places
 
@@ -28,7 +28,7 @@ def test_console_map_follows_the_folder(monkeypatch):
     def missing(_path):
         raise MapError("A pasta não existe.")
 
-    monkeypatch.setattr("honeywire.__main__.map_folder", missing)
+    monkeypatch.setattr("melliwire.engine.__main__.map_folder", missing)
     provider.start_repo_map(r"C:\nope")
     _wait(provider, "A pasta não existe.")
     assert provider.get_repo_map()["empty"] is True
@@ -49,7 +49,7 @@ def test_console_map_follows_the_folder(monkeypatch):
             "holes": [],
         }
 
-    monkeypatch.setattr("honeywire.__main__.map_folder", fake)
+    monkeypatch.setattr("melliwire.engine.__main__.map_folder", fake)
     first = provider.start_repo_map(r"C:\repo")
     assert first["status"] == "Mapping."
     assert first["empty"] is True
@@ -305,7 +305,7 @@ def test_repo_map_persists_digest_for_enrolled_system(tmp_path, monkeypatch):
             "calls": ["main -> load"],
             "holes": [],
         }
-        monkeypatch.setattr("honeywire.__main__.map_folder", lambda _path: digest)
+        monkeypatch.setattr("melliwire.engine.__main__.map_folder", lambda _path: digest)
 
         provider.start_repo_map(str(other))
         _wait(provider, "Map ready.")
