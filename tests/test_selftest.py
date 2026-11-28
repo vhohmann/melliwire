@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import sqlite3
+import sys
 import threading
 import time
 from pathlib import Path
@@ -137,6 +138,10 @@ def test_generate_selftest_token_id_crockford_128_bit():
         assert not tid.startswith("MW")
 
 
+_LINUX_ONLY = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux inotify/auditd required")
+
+
+@_LINUX_ONLY
 def test_selftest_linux_standalone_live_e2e():
     """Teste E2E real completo em Linux: O_CREAT|O_EXCL -> inotify -> HostAgent HMAC -> Collector -> SQLite WAL -> cleanup."""
     result = run_selftest()
@@ -188,6 +193,7 @@ def test_selftest_linux_standalone_live_e2e():
     assert "[OK] cleanup" in report
 
 
+@_LINUX_ONLY
 def test_selftest_linux_subprocess_reader_and_persisted_sqlite_wal(tmp_path):
     """Valida leitura em subprocesso controlado e persistência real em SQLite WAL com origin='selftest'."""
     db_file = tmp_path / "selftest_wal.db"
@@ -224,6 +230,7 @@ def test_selftest_linux_subprocess_reader_and_persisted_sqlite_wal(tmp_path):
         conn.close()
 
 
+@_LINUX_ONLY
 def test_selftest_passes_twice_in_a_row_standalone_and_connected(tmp_path):
     """§19.3: selftest verde duas vezes seguidas (standalone e conectado ao mesmo coletor)."""
     # 1. Duas execuções seguidas em modo standalone
@@ -412,6 +419,7 @@ def test_selftest_windows_sacl_cleanup_on_failure():
     assert steps_by_name["cleanup"]["ok"] is True
 
 
+@_LINUX_ONLY
 def test_selftest_linux_auditd_simulated_e2e_and_cleanup(tmp_path):
     """Exercita caminho Linux auditd (com truncamento de chave de 20 chars) + remoção de regra auditctl -W."""
     audit_log = tmp_path / "audit.log"
@@ -481,6 +489,7 @@ def test_selftest_linux_auditd_simulated_e2e_and_cleanup(tmp_path):
     assert not Path(result["temp_dir"]).exists()
 
 
+@_LINUX_ONLY
 def test_selftest_failure_collector_unreachable_cleans_up():
     """Coletor inalcançável deve retornar ok=False, exit_code=2 e limpar 100% dos temporários no finally."""
     closed_port = _get_unused_loopback_port()
@@ -564,6 +573,7 @@ def test_selftest_dry_run_and_tls_policy():
     assert "TLS" in (dry_bad["error"] or "")
 
 
+@_LINUX_ONLY
 def test_selftest_runner_returns_dataclass_and_formats_report():
     runner = SelftestRunner()
     res_obj = runner.run()
@@ -588,6 +598,7 @@ def test_create_exclusive_file_never_overwrites_and_sets_0600(tmp_path):
     assert target.read_bytes() == b"SELFTEST=1\n"
 
 
+@_LINUX_ONLY
 def test_selftest_connected_mode_with_one_time_enroll_code_and_remote_http_verify(tmp_path):
     """Testa modo conectado com enroll_code de uso único (com e sem db_path local)."""
     db_file = tmp_path / "cp_enroll.db"
@@ -635,6 +646,7 @@ def test_selftest_connected_mode_with_one_time_enroll_code_and_remote_http_verif
         server.conn.close()
 
 
+@_LINUX_ONLY
 def test_selftest_verify_alarm_native_selftest_origin_and_payload_validation():
     """Valida compatibilidade quando o alarme já vem marcado como origin='selftest' e rejeição de payload inválido."""
     # Caso A: Alarme já marcado como origin='selftest' (compatibilidade com Fase 4)

@@ -310,6 +310,7 @@ def test_check_audit_policy_windows_local_gpo_warn_drift_and_disabled():
     assert FILE_SYSTEM_AUDIT_GUID in c_off.remediation
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="inotify probe requires Linux")
 def test_check_audit_policy_linux_auditd_lost_inotify_warn_and_fail():
     la_ok = LinuxAuditManager(
         runner=lambda *a, **k: _proc(stdout="enabled 1\npid 612\nlost 0\nbacklog 0\nbacklog_limit 8192\n"),
@@ -812,7 +813,7 @@ def test_check_token_hashes_intact_tampered_missing_and_inactive_ignored(tmp_pat
         assert sorted(c_ok.data["matched"]) == ["TOK_OK", "TOK_TAMP"]
 
         # 2. Adultera um arquivo no disco -> fail reportando tampered
-        bait_tamper.write_text('{"mode":"MODIFIED"}\n', encoding="utf-8")
+        bait_tamper.write_bytes(b'{"mode":"MODIFIED"}\n')
         c_tampered = Doctor(db=db, host_id="host-h1").check_token_hashes()
         assert c_tampered.ok is False
         assert c_tampered.severity == "fail"
@@ -935,6 +936,7 @@ def test_run_doctor_windows_all_green_warn_only_and_fail_exit_codes():
     assert "Remediation:" in text_fail
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="requires Linux audit/inotify")
 def test_run_doctor_linux_live_loopback_collector_db_and_real_files(tmp_path):
     """Integração real: loopback HTTP Collector + SQLite WAL + HostAgent heartbeat + arquivos reais."""
     db_file = tmp_path / "control_plane.db"

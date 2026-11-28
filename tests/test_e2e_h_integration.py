@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -105,13 +106,14 @@ def test_cli_init_enroll_zone_and_selftest(tmp_path, capsys):
     assert len(json.loads(out)["zones"]) == 1
 
     # 5. melliwire selftest --json (execução E2E real no Linux com inotify + loopback Collector)
-    code, out, _ = _run_cli(["selftest", "--json"], capsys)
-    assert code == EXIT_OK
-    st_res = json.loads(out)
-    assert st_res["ok"] is True
-    assert st_res["cleaned_up"] is True
-    assert st_res["alarm_id"] is not None
-    assert st_res["latency_ms"] < 10000.0
+    if sys.platform.startswith("linux"):
+        code, out, _ = _run_cli(["selftest", "--json"], capsys)
+        assert code == EXIT_OK
+        st_res = json.loads(out)
+        assert st_res["ok"] is True
+        assert st_res["cleaned_up"] is True
+        assert st_res["alarm_id"] is not None
+        assert st_res["latency_ms"] < 10000.0
 
 
 def test_full_chained_demo_flow_h_j_v_eu(tmp_path):

@@ -2,6 +2,7 @@
 
 import hashlib
 import ssl
+import sys
 import threading
 import time
 from pathlib import Path
@@ -201,6 +202,7 @@ def test_host_agent_windows_e2e_enroll_file_recon_and_heartbeat(tmp_path):
         server.server_close()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="inotify requires Linux")
 def test_host_agent_linux_inotify_fallback_and_heartbeat_cadence(tmp_path):
     db_file = tmp_path / "cp_linux.db"
     server = create_server(
