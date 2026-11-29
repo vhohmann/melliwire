@@ -1107,10 +1107,12 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int 
             return {f"http://127.0.0.1:{real_port}", f"http://localhost:{real_port}", f"http://[::1]:{real_port}"}
 
         def _send_security_headers(self):
+            #region agent log
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+                "default-src 'self'; connect-src 'self' http://127.0.0.1:7429; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
             )
+            #endregion
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -1119,7 +1121,18 @@ def create_handler(provider: ConsoleDataProvider, session_token: str, port: int 
             raw_cookie = self.headers.get("Cookie", "")
             if raw_cookie:
                 c = cookies.SimpleCookie()
-                c.load(raw_cookie)
+                #region agent log
+                try:
+                    c.load(raw_cookie)
+                except Exception as _ce:
+                    try:
+                        import time as _t
+                        with open(r"c:\Users\toravi21\Desktop\honeywire\.cursor\debug-313380.log", "a", encoding="utf-8") as _f:
+                            _f.write(json.dumps({"sessionId": "313380", "runId": "run1", "hypothesisId": "H1", "location": "mock_server.py:_is_authenticated", "message": "SimpleCookie.load exception", "data": {"err": f"{type(_ce).__name__}: {_ce}", "cookie_len": len(raw_cookie)}, "timestamp": int(_t.time() * 1000)}) + "\n")
+                    except OSError:
+                        pass
+                    raise
+                #endregion
                 if "melliwire_session" in c and hmac.compare_digest(c["melliwire_session"].value, session_token):
                     return True
             header_tok = self.headers.get("X-Melliwire-Token", "")

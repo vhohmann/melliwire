@@ -16,11 +16,25 @@ def test_demo_map_does_not_call_indexer(monkeypatch):
 
     monkeypatch.setattr("melliwire.engine.__main__.map_folder", boom)
     demo = DemoProvider()
+    assert demo.get_repo_map()["status"] == "Choose a folder."
+    assert demo.get_repo_map()["empty"] is True
     view = demo.start_repo_map(r"C:\private")
     assert called == []
     assert view["status"] == "Map ready."
     assert view["empty"] is False
     assert demo.get_repo_map()["status"] == "Map ready."
+
+
+def test_each_open_starts_unmapped():
+    demo = DemoProvider()
+    first = demo.open_fresh()
+    demo.start_repo_map(r"C:\private")
+    demo.save()
+    assert demo.get_repo_map()["status"] == "Map ready."
+    second = demo.open_fresh()
+    assert second != first
+    assert demo.get_repo_map()["empty"] is True
+    assert demo.get_repo_map()["status"] == "Choose a folder."
 
 
 def test_demo_origin_allows_https_host():

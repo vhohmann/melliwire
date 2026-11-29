@@ -45,11 +45,17 @@ async function fetchSecure(url, options = {}) {
     const separator = url.includes('?') ? '&' : '?';
     const finalUrl = token ? `${url}${separator}token=${encodeURIComponent(token)}` : url;
 
-    return fetch(finalUrl, {
+    const res = await fetch(finalUrl, {
         credentials: 'same-origin',
         ...options,
         headers,
     });
+    // #region agent log
+    if (!res.ok) {
+        fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'313380'},body:JSON.stringify({sessionId:'313380',runId:'run1',hypothesisId:'H1,H2,H4,H5',location:'app.js:fetchSecure',message:'non-ok API response',data:{url:finalUrl,method:options.method||'GET',status:res.status,contentType:res.headers.get('content-type')||''},timestamp:Date.now()})}).catch(()=>{});
+    }
+    // #endregion
+    return res;
 }
 
 // Trunca caminhos longos do Windows (HarddiskVolume, UNC, 8.3) preservando tooltip completo
@@ -427,6 +433,9 @@ async function renderCurrentTab(options) {
         badge.textContent = 'Servidor: Online';
         playEntrance(area);
     } catch (err) {
+        // #region agent log
+        fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'313380'},body:JSON.stringify({sessionId:'313380',runId:'run1',hypothesisId:'H5',location:'app.js:renderCurrentTab:catch',message:'renderCurrentTab error',data:{tab:currentTab,error:String(err&&err.message||err)},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
         badge.className = 'status-offline';
         badge.textContent = 'Servidor: Offline';
     } finally {
@@ -447,6 +456,12 @@ async function renderCurrentTab(options) {
 }
 
 // Polling a cada 3 segundos, conforme a arquitetura
+// #region agent log
+(() => {
+    const nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+    fetch('http://127.0.0.1:7429/ingest/49b508fb-a4a4-4f01-88d6-f297291eeb76',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'313380'},body:JSON.stringify({sessionId:'313380',runId:'run1',hypothesisId:'H1,H2,H3,H5',location:'app.js:boot',message:'console page boot',data:{pathname:location.pathname,hasToken:location.search.includes('token='),navType:nav.type||'unknown'},timestamp:Date.now()})}).catch(()=>{});
+})();
+// #endregion
 setInterval(() => {
     if (currentTab === 'iscas' && (iscasHold() || iscasFlight)) return;
     renderCurrentTab();
