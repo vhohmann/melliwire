@@ -7,7 +7,7 @@
 ![Linux](https://img.shields.io/badge/Linux-auditd%20%2F%20inotify-FCC624)
 ![Status](https://img.shields.io/badge/Hack%20Brasil-Demo%20Pronta-brightgreen)
 
-> 🎥 **Vídeo de Demonstração:** `[Inserir link do vídeo do Hack Brasil aqui]`
+> 🎥 **Vídeo de Demonstração:** https://www.youtube.com/watch?v=Tnx3mC0tMWI
 
 ---
 
@@ -129,6 +129,72 @@ pip install -e .
 
 ```bash
 pip install pytest
+```
+
+---
+
+## Passo a passo no Windows (PowerShell como Administrador)
+
+> Os comandos `map`, `propose`, `review` e `plant` usam `MELLIWIRE_DB_PATH` quando o banco está fora do diretório padrão.
+
+0. **Instalação (Python 3.12+):**
+
+```powershell
+git clone https://github.com/DeusData/melliwire.git
+cd melliwire
+pip install -e .
+```
+
+1. **Habilite a auditoria de sistema de arquivos (terminal Administrador):**
+
+```powershell
+auditpol /set /subcategory:"File System" /success:enable /failure:enable
+```
+
+2. **Inicialize o banco fora do repositório, enrole o projeto e cadastre a zona sandbox:**
+
+> A pasta da zona (ex.: `deploy/sandbox`) precisa existir no repositório alvo e estar listada no `.gitignore` dele; caso contrário, o `zone add` recusa o cadastro.
+
+```powershell
+$env:MELLIWIRE_DB_PATH = "..\demo_state\demo_melliwire.db"
+python -m melliwire.cli init --db $env:MELLIWIRE_DB_PATH
+python -m melliwire.cli enroll --root ..\demo_fintech --host HOST-FINTECH-01 --name novapay-core --db $env:MELLIWIRE_DB_PATH
+python -m melliwire.cli zone add --system <SYSTEM_ID> --host HOST-FINTECH-01 --path deploy/sandbox --cooldown 0 --db $env:MELLIWIRE_DB_PATH
+```
+
+3. **Mapeie o repositório antes de planejar ou plantar:**
+
+```powershell
+python -m melliwire.cli map --system <SYSTEM_ID>
+python -m melliwire.cli propose --system <SYSTEM_ID> --rules
+python -m melliwire.cli review --system <SYSTEM_ID> --yes
+python -m melliwire.cli plant
+```
+
+4. **Suba o servidor (Console Web + Coletor + Callback) e conecte o agente elevado:**
+
+> `MODEL_BASE_URL` e `MODEL_NAME` são opcionais antes do `serve`; se omitidas, o Tier 2 usa fallback determinístico.
+
+```powershell
+# Gere o código one-time de enrolamento do agente
+python -c "from melliwire.collector import Collector; c = Collector(db_path=r'..\demo_state\demo_melliwire.db'); print(c.create_enroll_code(host_id='HOST-FINTECH-01')['code'])"
+
+# Terminal 1 (servidor)
+# $env:MODEL_BASE_URL = "http://127.0.0.1:11434/v1"
+# $env:MODEL_NAME = "qwen2.5:0.5b"
+python -m melliwire.cli serve --host 127.0.0.1 --port 8787 --db $env:MELLIWIRE_DB_PATH
+
+# Terminal 2 (agente como Administrador, usando o código gerado acima)
+python -m melliwire.cli agent enroll --collector http://127.0.0.1:8787 --code <ENROLL_CODE> --host HOST-FINTECH-01 --state-dir ..\demo_state\agent_state
+python -m melliwire.cli agent run --state-dir ..\demo_state\agent_state --interval 1 --heartbeat-interval 5
+```
+
+5. **Verificação e testes:**
+
+```powershell
+python -m melliwire.cli doctor
+python -m melliwire.cli selftest
+pytest
 ```
 
 ---
@@ -314,27 +380,25 @@ python -m pytest -q -k "not (linux_inotify_fallback or test_selftest_linux_stand
 
 ```text
 melliwire/
-├── src/
-│   ├── honeywire/                 # Motor de mapeamento, planejamento e plantio seguro
+├── src/melliwire/                 # Control Plane, Motor Adaptativo, Agente e Console
+│   ├── cli.py                     # Interface CLI (serve, agent, doctor, selftest)
+│   ├── server.py                  # Servidor HTTP unificado (ReusableThreadingServer)
+│   ├── collector.py               # Ingestão HMAC, deduplicação, heartbeat sync e webhooks
+│   ├── adaptive.py                # AdaptiveEngine (zonas aprovadas, cota, cooldown, TTL)
+│   ├── callback.py                # CallbackServer (engajamento de credenciais/URLs isca)
+│   ├── db.py                      # Schema SQLite e acesso concorrente em modo WAL
+│   ├── api.py                     # API REST da Console Web
+│   ├── doctor.py                  # Diagnóstico de ambiente e integridade de hashes
+│   ├── selftest.py                # Auto-teste ponta a ponta real no SO
+│   ├── engine/                    # Motor de mapeamento, planejamento e plantio seguro
 │   │   ├── planner.py             # Propostas de iscas (estáticas e adaptativas)
 │   │   ├── planter.py             # Criação atômica (O_CREAT|O_EXCL), validação e TTL/verify
 │   │   ├── validator.py           # Bloqueio de path traversal, symlinks e arquivos no Git
 │   │   └── store.py               # Persistência auxiliar de tokens e propostas
-│   │
-│   └── melliwire/                 # Control Plane, Motor Adaptativo, Agente e Console
-│       ├── cli.py                 # Interface CLI (server, agent, doctor, selftest)
-│       ├── server.py              # Servidor HTTP unificado (ReusableThreadingServer)
-│       ├── collector.py           # Ingestão HMAC, deduplicação, heartbeat sync e webhooks
-│       ├── adaptive.py            # AdaptiveEngine (zonas aprovadas, cota, cooldown, TTL)
-│       ├── callback.py            # CallbackServer (engajamento de credenciais/URLs isca)
-│       ├── db.py                  # Schema SQLite e acesso concorrente em modo WAL
-│       ├── api.py                 # API REST da Console Web
-│       ├── doctor.py              # Diagnóstico de ambiente e integridade de hashes
-│       ├── selftest.py            # Auto-teste ponta a ponta real no SO
-│       ├── agent/
-│       │   ├── host_agent.py      # Agente de host (enroll, heartbeat, coleta, SACL)
-│       │   └── ...                # Parsers de eventos 4663/auditd, normalização de paths
-│       └── web/                   # Frontend estático da Console Panorâmica
+│   ├── agent/
+│   │   ├── host_agent.py          # Agente de host (enroll, heartbeat, coleta, SACL)
+│   │   └── ...                    # Parsers de eventos 4663/auditd, normalização de paths
+│   └── web/                       # Frontend estático da Console Panorâmica
 │
 └── tests/                         # Suíte de testes unitários e de integração E2E
 ```
@@ -355,5 +419,9 @@ melliwire/
 
 * **Projeto:** MelliWIRE
 * **Evento:** Hack Brasil
-* **Integrantes:** `[Adicionar nomes / GitHub da equipe]`
-* **Licença:** `[Definir licença, ex.: MIT]`
+* **Integrantes:** Vitor Hohmann, Miguel Vasconcelos, Heitor Enrico, João Pedro Dias
+* **Licença:** Apache 2.0 (Open Core)
+
+## Licença
+
+Este repositório segue o modelo **Open Core**: o núcleo do MelliWIRE (CLI, agente de host, coletor, callback e console local) é distribuído sob a licença **Apache 2.0** (veja [LICENSE](LICENSE)). Recursos de gestão centralizada de frota, servidores gerenciados e conectores SIEM compõem a **Plataforma Enterprise** fechada.
