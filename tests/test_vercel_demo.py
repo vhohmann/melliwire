@@ -35,6 +35,11 @@ def test_each_open_starts_unmapped():
     assert second != first
     assert demo.get_repo_map()["empty"] is True
     assert demo.get_repo_map()["status"] == "Choose a folder."
+    opened = demo.get_tokens_and_drafts()
+    assert opened["tokens"] == []
+    assert opened["drafts"] == []
+    assert demo.get_alarms()["alarms"] == []
+    assert demo.get_panorama()["kpis"]["total_iscas"] == 0
 
 
 def test_demo_origin_allows_https_host():

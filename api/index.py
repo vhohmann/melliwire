@@ -60,6 +60,8 @@ class DemoProvider(ConsoleDataProvider):
 
     def _blank(self) -> dict:
         fresh = ConsoleDataProvider(mock=True)
+        for key in ("hosts", "approved_zones", "proposals", "tokens", "alarms", "callback_sessions", "audit_log"):
+            fresh._mock_store[key] = []
         return {
             "store": fresh._mock_store,
             "view": fresh._repo_view,
@@ -77,6 +79,7 @@ class DemoProvider(ConsoleDataProvider):
             self.activate(sid)
             #region agent log
             _dbg_log("H3", "api/index.py:open_fresh", "new visit starts unmapped", {"sid_len": len(sid), "status": self._repo_status, "empty": bool(self._repo_view.get("empty")), "sessions": len(self._sessions)})
+            _dbg_log("H6", "api/index.py:open_fresh", "new visit has no planted baits", {"tokens": len(self._mock_store["tokens"]), "drafts": len(self._mock_store["proposals"]), "alarms": len(self._mock_store["alarms"])})
             #endregion
             return sid
 
