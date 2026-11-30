@@ -2,7 +2,7 @@
 
 > **Decepção ativa e adaptativa para detecção precoce de intrusão em repositórios e hosts — com auditoria nativa do sistema operacional, iscas dinâmicas governadas e resposta em tempo real.**
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
+![Python](https://img.shields.io/badge/Python-3.12%2B-blue)
 ![Windows](https://img.shields.io/badge/Windows-SACL%20%2B%20Event%20ID%204663-0078D6)
 ![Linux](https://img.shields.io/badge/Linux-auditd%20%2F%20inotify-FCC624)
 ![Status](https://img.shields.io/badge/Hack%20Brasil-Demo%20Pronta-brightgreen)
@@ -98,7 +98,7 @@ O **MelliWIRE** inverte a assimetria com uma abordagem de **decepção defensiva
 
 ## Pré-requisitos
 
-* **Python 3.11+** (com `pip` e `pytest` instalados).
+* **Python 3.12+** (com `pip` e `pytest` instalados).
 * **Sistema Operacional:**
   * **Windows 10/11 ou Windows Server (Recomendado para a demo):** abrir o terminal (**PowerShell** ou **Git Bash**) **como Administrador** (necessário para `SeSecurityPrivilege`, manipulação de SACL e leitura do Security Event Log).
   * **Linux:** suporte via `auditd` (`auditctl`) com fallback para `inotify`.
@@ -120,7 +120,7 @@ auditpol /set /subcategory:{0CCE921D-69AE-11D9-BED3-505054503030} /success:enabl
 Clone o repositório e instale o projeto em modo editável:
 
 ```bash
-git clone <URL_DO_REPOSITORIO>
+git clone https://github.com/DeusData/melliwire.git
 cd melliwire
 pip install -e .
 ```
@@ -148,7 +148,7 @@ pip install -e .
 1. **Habilite a auditoria de sistema de arquivos (terminal Administrador):**
 
 ```powershell
-auditpol /set /subcategory:"File System" /success:enable /failure:enable
+auditpol /set /subcategory:{0CCE921D-69AE-11D9-BED3-505054503030} /success:enable /failure:enable
 ```
 
 2. **Inicialize o banco fora do repositório, enrole o projeto e cadastre a zona sandbox:**
@@ -177,7 +177,7 @@ python -m melliwire.cli plant
 
 ```powershell
 # Gere o código one-time de enrolamento do agente
-python -c "from melliwire.collector import Collector; c = Collector(db_path=r'..\demo_state\demo_melliwire.db'); print(c.create_enroll_code(host_id='HOST-FINTECH-01')['code'])"
+python -c "from melliwire.collector import Collector; c = Collector(db_path=r'..\demo_state\demo_melliwire.db'); print(c.create_enroll_code(host_id='HOST-FINTECH-01'))"
 
 # Terminal 1 (servidor)
 # $env:MODEL_BASE_URL = "http://127.0.0.1:11434/v1"
@@ -242,7 +242,7 @@ Para explorar a **Console Web** e o fluxo completo em execução contínua, util
 #### Terminal 1 — Subir o Control Plane e a Console Web
 
 ```bash
-python -m melliwire.cli server --host 127.0.0.1 --port 8787
+python -m melliwire.cli serve --host 127.0.0.1 --port 8787
 ```
 
 Acesse no navegador:
